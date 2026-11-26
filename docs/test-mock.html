@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Работа — проверка</title><link rel="stylesheet" href="style.css"></head>
+<body><div id="app"></div><div id="modal"></div><div id="toast"></div><input type="file" id="import-file" hidden><input type="file" id="bday-file" hidden>
+<script src="errlog.js"></script>
+<script>
+// Заглушка Supabase в памяти (не в git)
+(function(){
+const pad=n=>String(n).padStart(2,"0"),iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const D=n=>{const d=new Date();d.setDate(d.getDate()+n);return iso(d)};
+const id=()=>crypto.randomUUID(),old="2026-09-01T10:00:00Z";
+const T=(o)=>({id:id(),kind:"task",done_on:null,section_id:null,created_at:old,position:0,...o});
+const DB={
+ sections:[{id:"s1",name:"Кулинария",color:"#8a6ad8",space:"personal",default_size:"idea",position:0,created_at:old},{id:"s2",name:"Дом",color:"#4f9a52",space:"personal",position:1,created_at:old},{id:"s3",name:"Дни рождения",color:"#ED93B1",space:"personal",position:2,created_at:old},
+  // рабочие разделы (рабочее приложение, 26.11.2026): личные выше должны быть не видны
+  {id:"w1",name:"Отчётность МСФЗ",color:"#7fd8e8",space:"work",position:3,created_at:old},{id:"w2",name:"Сверки",color:"#f2c26b",space:"work",position:4,created_at:old}],
+ tasks:[
+  T({title:"Тыквенный суп",section_id:"s1"}),T({title:"Лазанья",section_id:"s1"}),T({title:"Чизкейк",section_id:"s1"}),T({title:"Плов",section_id:"s1"}),
+  T({title:"Разобрать шкаф",section_id:"s2",size:"mid",due_date:D(0)}),
+  T({title:"Позвонить в банк",section_id:"s2",size:"mid",slot:"lunch",due_date:D(0)}),
+  T({title:"Купить лампочку",section_id:"s2",due_date:D(0)}),
+  T({title:"Пить воду",kind:"habit",due_date:D(0),repeat_unit:"day",repeat_every:1}),
+  T({title:"Покормить кота",pet:"cat",kind:"habit",due_date:D(1),repeat_unit:"day",repeat_every:1}),T({title:"Протереть пыль",section_id:"s2",size:"quick"}),
+  T({title:"Оплатить интернет",section_id:"s2",due_date:D(-1),notes:"Номер договора 12345\nhttps://example.com/pay"}),
+  T({id:"post",title:"Сходить на почту",section_id:"s2",size:"mid",slot:"lunch",due_date:D(7),repeat_unit:"week",repeat_every:1}),
+  T({title:"Аня",kind:"event",bday:true,gift_days:21,due_date:"1995-"+D(10).slice(5),repeat_unit:"year",repeat_every:1,section_id:"s3"}),
+  T({title:"Петя (коллега)",kind:"event",bday:true,gift_days:null,due_date:"2000-"+D(25).slice(5),repeat_unit:"year",repeat_every:1,section_id:"s3"}),
+  T({id:"mev1",title:"Стоматолог",kind:"event",due_date:D(5),start_time:"14:30:00"}),T({id:"mev2",title:"Прошла запись",kind:"event",due_date:D(-2)}),
+  T({title:"Подшить штору",section_id:"s2",created_at:new Date().toISOString()}),T({title:"Старый размер ✦",section_id:"s2",size:"idea"}),T({id:"oldbig",title:"Бывший ●",section_id:"s2",size:"big",due_date:D(0)}),T({id:"withstart",title:"Начатая без срока",section_id:"s2",start_date:D(-3)}),
+  ...(location.search.includes("many")?Array.from({length:26},(_,i)=>T({title:"Дело "+(i+1),section_id:"s2",created_at:i%3?new Date().toISOString():old})):[]),
+  T({title:"Разобрать прививки коту",section_id:"s2",notes:"Взять паспорт"}),
+  T({id:"m31",title:"Оплатить аренду",section_id:"s2",due_date:"2027-01-31",repeat_unit:"month",repeat_every:1,repeat_monthday:31}),
+  T({id:"fruit",title:"Съесть фрукт",kind:"habit",due_date:D(-1),repeat_unit:"day",repeat_every:1}),
+  // рабочие задачи
+  T({id:"wk1",title:"Сверка ОСВ с журналом проводок",section_id:"w2",due_date:D(0),plan_date:D(0),estimate:2}),
+  T({id:"wk2",title:"Расчёт аренды МСФЗ 16",section_id:"w1",due_date:D(3),plan_date:D(1),estimate:3}),
+  T({id:"wk3",title:"Выгрузка для аудита",section_id:"w1",due_date:D(-1)}),
+  T({id:"wk4",title:"Ежемесячная сверка с банком",section_id:"w2",due_date:D(2),repeat_unit:"month",repeat_every:1}),
+  T({id:"wkev",title:"Совещание с аудиторами",kind:"event",section_id:"w1",due_date:D(0),start_time:"11:00:00"}),
+  T({title:"Задача без раздела (работа)",space:"work",due_date:D(0)}),
+ ],
+ task_log:[{id:1,task_id:"post",status:"done",day:D(0),done_on:D(0)},...Array.from({length:20},(_,i)=>({id:10+i,task_id:"fruit",status:i%4?"done":"missed",day:D(-2-i),done_on:i%4?D(-2-i):null})),{id:90,task_id:"wk3",status:"done",day:D(0),done_on:D(0)}],
+ templates:[{id:"tp1",title:"Квартальная отчётность",period:"quarter",section_id:"w1",lead_days:0,last_period:null,memo:null,created_at:old,
+  steps:[{title:"Закрыть ОСВ",due_day:5,hours:2,subs:["Проверить проводки"],after:[]},{title:"Пакет МСФЗ",due_day:15,hours:6,after:[1],howto:"Шаблон в общей папке"}]}],
+ projects:[],
+ memos:[
+  {id:"mm1",title:"Окулист",grp:"health",every:12,unit:"month",plan:D(0).slice(0,8)+"01",prep:"отчёт с замерами",note:null,booked_task:null,created_at:old},
+  {id:"mm2",title:"Стоматолог",grp:"health",every:12,unit:"month",plan:null,prep:null,note:null,booked_task:"mev1",created_at:old},
+  {id:"mm3",title:"Прошла запись",grp:"health",every:6,unit:"month",plan:"2099-01-01",prep:null,note:null,booked_task:"mev2",created_at:old},
+  {id:"mm4",title:"Дерматолог",grp:"health",every:null,unit:"month",plan:null,prep:null,note:null,booked_task:null,created_at:old},
+  {id:"mm5",title:"Картридж фильтра — дом, длинное название, чтобы проверить перенос на телефоне",grp:"home",every:2,unit:"month",plan:"2099-01-01",prep:null,note:"В запасе: 1",booked_task:null,created_at:old},
+  {id:"mm6",title:"Фильтр фонтанчика",grp:"cat",every:4,unit:"week",plan:D(28),prep:null,note:null,booked_task:null,created_at:old},
+  {id:"mm7",title:"Пересмотреть НЗ",grp:"stock",every:18,unit:"month",plan:"2099-03-01",prep:null,note:null,booked_task:"нет-такой",created_at:old},
+  // памятки вещей из «Где что лежит» (030): item_id
+  {id:"mi1",title:"Заменить: Консерва: тунец — Тревожный рюкзак",grp:"spoiled",every:null,unit:"week",plan:"2026-07-31",prep:null,note:null,booked_task:null,item_id:"it1",created_at:old},
+  {id:"mi2",title:"Заменить: Драмина — Тревожный рюкзак › Розовый органайзер",grp:"spoiled",every:null,unit:"week",plan:D(400),prep:null,note:null,booked_task:null,item_id:"it2",created_at:old},
+ ],
+ w_items:[{id:"it1",check_on:"2026-07-31"},{id:"it2",check_on:D(400)}],
+ claude_limit:[{user_id:"u",week:84,week_reset:new Date(Date.now()+4*864e5).toISOString(),five:29,five_reset:new Date(Date.now()+4*36e5).toISOString(),at:new Date().toISOString()}],
+ memo_log:[{id:1,memo_id:"mm1",done_on:"2025-10-22",said:"очки"},{id:2,memo_id:"mm2",done_on:"2025-11-24",said:null}],
+ read_folders:[{id:1,name:"Программирование",position:0,created_at:old},{id:2,name:"Игры",position:1,created_at:old}],
+ reads:[{id:1,url:"https://habr.com/ru/articles/111111/",title:"Как устроен PostgreSQL изнутри",site:"Хабр",published_on:"2025-03-02",folder_id:1,created_at:"2026-10-01T10:00:00Z",shown_on:null,done_on:null,image:null},{id:2,url:"https://habr.com/ru/articles/222222/",title:"",site:"habr.com",folder_id:null,created_at:"2026-10-05T10:00:00Z",shown_on:null,done_on:null,image:null},{id:3,url:"https://example.com/game",title:"История создания одной игры",site:"Блог",published_on:"2026-11-01",folder_id:2,created_at:"2026-11-02T10:00:00Z",shown_on:null,done_on:null,image:null},{id:4,url:"https://example.com/b",title:"Новые возможности Blender",site:"Блог",folder_id:2,created_at:"2026-11-03T10:00:00Z",shown_on:null,done_on:null,image:null},{id:5,url:"https://example.com/old",title:"Прочитанная статья",site:"vc.ru",folder_id:1,created_at:"2026-09-03T10:00:00Z",shown_on:"2026-11-10",done_on:"2026-11-10"}],
+};
+function q(table){
+  let op="select",payload=null,filters=[],single=false,rng=[0,999];
+  const api=new Proxy({},{get(_,k){
+    if(k==="then")return (res,rej)=>{const R=DB[table]||(DB[table]=[]);let data=null;
+      if(op==="select"){data=R.filter(r=>filters.every(f=>f(r))).map(r=>({...r}));if(!single)data=data.slice(rng[0],Math.min(rng[1],rng[0]+999)+1)} // как настоящая база: не больше 1000 строк
+      else if(op==="insert"){const rs=(Array.isArray(payload)?payload:[payload]).map(p=>({id:id(),created_at:new Date().toISOString(),...p}));R.push(...rs);data=single?rs[0]:rs}
+      else if(op==="update"){R.filter(r=>filters.every(f=>f(r))).forEach(r=>Object.assign(r,payload))}
+      else if(op==="delete")DB[table]=R.filter(r=>!filters.every(f=>f(r)));
+      console.log("db",table,op,JSON.stringify(payload));
+      return Promise.resolve({data,error:null}).then(res,rej)};
+    if(k==="insert"||k==="update"||k==="upsert")return r=>{op=k==="upsert"?"insert":k;payload=r;return api};
+    if(k==="delete")return ()=>{op="delete";return api};
+    if(k==="eq")return (a,v)=>{filters.push(r=>r[a]===v);return api};
+    if(k==="in")return (a,v)=>{filters.push(r=>v.includes(r[a]));return api};
+    if(k==="range")return (a,b)=>{rng=[a,b];return api};
+    if(k==="single"||k==="maybeSingle")return ()=>{single=true;return api};
+    return ()=>api;}});
+  return api;
+}
+// complete_task / miss_task / undo_last — как в базе (supabase/*.sql), с повтором через nextOf из app.js
+let logId=1000;
+function rpc(n,a){if(n==="memo_done"){const m=DB.memos.find(x=>x.id===a.p_id);m.plan=a.p_next;m.booked_task=null;DB.memo_log.push({id:++logId,memo_id:m.id,done_on:a.p_on,said:a.p_said});if(m.item_id){DB.w_items.find(x=>x.id===m.item_id).check_on=a.p_next;if(!a.p_next){DB.memos=DB.memos.filter(x=>x!==m);DB.memo_log=DB.memo_log.filter(l=>l.memo_id!==m.id)}}return}
+  const t=DB.tasks.find(x=>x.id===a.p_task);if(!t)return;
+  if(n==="complete_task"){DB.task_log.push({id:++logId,task_id:t.id,day:t.due_date||a.p_done_on,status:"done",done_on:a.p_done_on,prev_due:t.due_date});
+    if(t.kind==="occasion"||t.wake_after){t.due_date=null;t.plan_date=null}
+    else if(!t.repeat_unit)t.done_on=a.p_done_on;
+    else t.due_date=nextOf(t,t.repeat_from==="done"?a.p_done_on:(t.due_date||a.p_done_on));}
+  if(n==="miss_task"){if(t.kind==="habit"&&t.repeat_unit){DB.task_log.push({id:++logId,task_id:t.id,day:t.due_date,status:"missed",prev_due:t.due_date});t.due_date=nextOf(t,t.due_date)}
+    else{DB.task_log.push({id:++logId,task_id:t.id,day:t.due_date||a.p_today,status:"moved",prev_due:t.due_date});t.due_date=a.p_today}}
+  if(n==="undo_last"){const l=DB.task_log.filter(x=>x.task_id===t.id).sort((x,y)=>y.id-x.id)[0];if(!l)return;t.due_date=l.prev_due;t.done_on=null;DB.task_log=DB.task_log.filter(x=>x!==l)}
+}
+const user={id:"u",email:"test@example.com",user_metadata:{name:"Юля",pets_off:["bird"]}};
+window.supabase={createClient(){return{from:q,rpc(n,a){rpc(n,a);return Promise.resolve({data:null,error:null})},
+  channel(){const c={on(){return c},subscribe(){return c}};return c},removeChannel(){},
+  functions:{invoke(n,o){return Promise.resolve(n==='readmeta'?{data:{title:'Статья с сайта',site:'Сайт',published:'2026-11-12',image:'https://habr.com/share/publication/1107692/494ac8642d53e3ee1ea8d4241700337f/'},error:null}:{})}},
+  auth:{onAuthStateChange(cb){setTimeout(()=>cb("SIGNED_IN",{user}),0);return{data:{subscription:{unsubscribe(){}}}}},
+    getUser(){return Promise.resolve({data:{user}})},getSession(){return Promise.resolve({data:{session:{user}}})},
+    updateUser(u){Object.assign(user.user_metadata,u.data||{});return Promise.resolve({data:{user},error:null})},signOut(){},signInWithPassword(){}}}}};
+window.DB=DB;
+})();
+</script>
+<script>const CONFIG={url:"",key:""};</script>
+<script src="limit.js"></script>
+<script src="memo.js"></script>
+<script src="board.js"></script>
+<script src="help.js"></script>
+<script src="app.js"></script>
+<script>
+// Автотесты: test-mock.html?test — результат вверху страницы и в консоли (window.TEST_RESULT).
+// 1) Каждое поле, которое сохраняет окно задачи, есть и в «Изменить несколько» — или стоит в списке ONLY_EDIT с причиной.
+const ONLY_EDIT = {
+  title: 'название у каждой своё', notes: 'заметка у каждой своя', checklist: 'подпункты у каждой свои',
+  after_ids: '«Делать после» — внутри проекта', repeat_off: 'цикл — только в окне задачи', repeat_anchor: 'цикл — только в окне задачи',
+  space: 'рабочий режим выключен', reminded_on: 'служебное', early_on: 'служебное', offer_after: 'служебное',
+};
+async function bulkFieldsTest() {
+  const s = await (await fetch('app.js', { cache: 'no-store' })).text();
+  const block = (start, end) => { const i = s.indexOf(start); if (i < 0) throw new Error('не нашёл ' + start); return s.slice(i, s.indexOf(end, i)); };
+  const keys = (b, v) => {
+    const k = new Set();
+    for (const m of b.matchAll(new RegExp(v + '\\.(\\w+)\\s*=(?!=)', 'g'))) k.add(m[1]);
+    for (const m of b.matchAll(new RegExp('Object\\.assign\\(' + v + ',\\s*\\{([^}]*)\\}', 'g'))) for (const x of m[1].matchAll(/(\w+):/g)) k.add(x[1]);
+    return k;
+  };
+  const e = block('const saveEdit = once(async function saveEdit()', '\n});\n');
+  const ek = keys(e, 'row');
+  const lit = e.match(/const row = \{([\s\S]*?)\n  \};/);
+  if (lit) for (const x of lit[1].matchAll(/^\s*(\w+)[:,]/gm)) ek.add(x[1]);
+  const bk = keys(block('async function saveBulk()', '\n}\n'), 'upd');
+  const miss = [...ek].filter(k => !bk.has(k) && !(k in ONLY_EDIT)).sort();
+  return { name: 'Поля окна задачи есть в «Изменить несколько»', ok: !miss.length && ek.size > 10 && bk.size > 10,
+    info: miss.length ? 'нет в «Изменить несколько»: ' + miss.join(', ') : `окно задачи: ${ek.size} полей, все есть (исключения: ${Object.keys(ONLY_EDIT).length})` };
+}
+// 2) Повтор на 29–31 (то же, что в базе).
+function monthDayTest() {
+  const ch = (due, unit, n) => { const t = { due_date: due, repeat_unit: unit, repeat_every: 1 }; let d = due; const o = [d]; for (let i = 0; i < n; i++) o.push(d = nextOf(t, d)); return o.join(' '); };
+  const want = { a: '2027-01-31 2027-02-28 2027-03-31 2027-04-30', b: '2028-02-29 2029-02-28 2030-02-28 2031-02-28 2032-02-29' };
+  const got = { a: ch('2027-01-31', 'month', 3), b: ch('2028-02-29', 'year', 4) };
+  return { name: 'Повтор на 31-е и 29 февраля', ok: got.a === want.a && got.b === want.b, info: got.a + ' | ' + got.b };
+}
+// 3) «По мере»: задача без срока никогда не просрочена, не в утреннем «вчерашнем» и не в «Сегодня»; рецепты и прочее — не в «По мере».
+async function looseTest() {
+  for (let i = 0; i < 50 && !S.loaded; i++) await new Promise(r => setTimeout(r, 100));
+  const L = loose(), bad = [], names = new Set(L.map(t => t.title));
+  const late = new Set(reviewList().map(t => t.id)), html = renderToday();
+  for (const t of S.tasks.filter(t => !t.due_date && !t.plan_date)) {
+    if (late.has(t.id)) bad.push('в утреннем: ' + t.title);
+    if (petLate(t) > 0) bad.push('просрочена: ' + t.title);
+  }
+  for (const t of L) if (html.includes(`data-id="${t.id}"`)) bad.push('в «Сегодня»: ' + t.title);
+  for (const x of ['Подшить штору', 'Старый размер ✦', 'Протереть пыль']) if (!names.has(x)) bad.push('нет в «По мере»: ' + x);
+  for (const x of ['Чизкейк', 'Начатая без срока', 'Пить воду', 'Купить лампочку']) if (names.has(x)) bad.push('лишняя в «По мере»: ' + x);
+  if (!recipes().some(t => t.title === 'Чизкейк')) bad.push('нет рецепта');
+  const a = L.find(t => t.title === 'Протереть пыль'), b = L.find(t => t.title === 'Подшить штору');
+  if (!looseStale(a) || looseStale(b)) bad.push('подсветка старых');
+  if (looseStale({ ...a, offer_after: addDays(today(), 30) })) bad.push('«ещё месяц» не снимает подсветку');
+  // раздел на паузе
+  const sec = S.sections.find(s => s.id === 's2'); sec.paused = true;
+  if (loose().length) bad.push('раздел на паузе виден');
+  sec.paused = false;
+  return { name: '«По мере» без просрочки', ok: !bad.length, info: bad.join('; ') || `задач ${L.length}, рецептов ${recipes().length}` };
+}
+// 5) Бывший размер ●: считается «без размера», по утрам не спрашивают, значок нигде не виден, окно задачи его не стирает.
+function bigTest() {
+  const bad = [], t = S.tasks.find(x => x.id === 'oldbig'), sec = S.sections.find(s => s.id === 's2');
+  if (sizeOf(t)) bad.push('есть размер');
+  if (sizeList().includes(t)) bad.push('спрашивают утром');
+  if ('big' in SIZES) bad.push('● есть в списке размеров');
+  if (!renderToday().includes('Бывший ●')) bad.push('нет в «Сегодня»');
+  const old = sec.default_size; sec.default_size = 'quick';
+  if (sizeOf(t)) bad.push('взял размер раздела');
+  sec.default_size = 'big';
+  if (sizeList().some(x => x.section_id === 's2' && !x.size)) bad.push('раздел с ●: спрашивают утром');
+  sec.default_size = old;
+  return { name: 'Бывший размер ●', ok: !bad.length, info: bad.join('; ') || 'без размера, не спрашивают' };
+}
+// 4) Справка: названия пунктов не повторяются, ссылки из таблицы ведут на пункт, поиск находит.
+function helpTest() {
+  const bad = [], titles = HELP.flatMap(b => b[2].map(i => i[0])), blocks = new Set(titles);
+  titles.forEach((t, i) => { if (titles.indexOf(t) !== i) bad.push('дважды: ' + t); });
+  HELP.forEach(b => { if (!b[2].length) bad.push('пустой блок: ' + b[1]); b[2].forEach(i => { if (!i[1]) bad.push('без текста: ' + i[0]); }); });
+  for (const r of HELP_KINDS) if (r[5] && !blocks.has(r[5])) bad.push('нет пункта: ' + r[5]);
+  for (const r of HELP_MARKS) if (!blocks.has(r[4])) bad.push('нет пункта: ' + r[4]);
+  for (const [q, t] of [['шаблонов', 'Шаблоны'], ['повтор 31', 'Повтор'], ['удалить', 'Удаление'], ['потраченное время', 'Потраченное время'], ['план часов', 'План (компьютер)'], ['уведомление', 'Уведомления']]) if (!helpFind(q).some(f => f.item[0] === t)) bad.push(`поиск «${q}» не нашёл «${t}»`);
+  if (helpFind('абракадабра').length) bad.push('поиск нашёл лишнее');
+  return { name: 'Справка', ok: !bad.length, info: bad.join('; ') || `блоков ${HELP.length}, пунктов ${titles.length}, видов ${HELP_KINDS.length}` };
+}
+// 6) Памятки: состояния, следующий раз, нигде не просрочены и не в «Сегодня»; таблиц нет — вкладки нет.
+async function memoTest() {
+  const bad = [], st = id => memoState(memoById(id)), eq = (a, b, n) => { if (a !== b) bad.push(n + ': ' + a + ', ждём ' + b); };
+  eq(st('mm1'), 'now', 'месяц наступил'); eq(st('mm2'), 'booked', 'записана'); eq(st('mm3'), 'now', 'запись прошла');
+  eq(st('mm4'), 'rest', 'когда?'); eq(st('mm6'), 'rest', 'недели впереди'); eq(st('mm7'), 'rest', 'событие удалили');
+  eq(memoNow().length, 3, 'пора'); eq(st('mi1'), 'now', 'срок вещи прошёл'); eq(st('mi2'), 'rest', 'срок вещи впереди');
+  eq(memoNext({ every: 12, unit: 'month' }, '2026-11-23'), '2027-11-01', 'раз в год');
+  eq(memoNext({ every: 18, unit: 'month' }, '2026-08-31'), '2028-02-01', '18 месяцев');
+  eq(memoNext({ every: 4, unit: 'week' }, '2026-11-23'), '2026-12-21', '4 недели');
+  eq(memoNext({ every: null, unit: 'month' }, '2026-11-23'), null, 'без частоты');
+  eq(memoShift({ unit: 'month', plan: '2020-01-01' }), memoMonths(today(), 1), '→ у давней');
+  eq(memoShift({ unit: 'month', plan: '2099-12-01' }), '2100-01-01', '→ у будущей');
+  eq([1, 2, 12, 18, 24, 36].map(n => memoEvery({ every: n, unit: 'month' })).join('|'), 'раз в месяц|раз в 2 месяца|раз в год|раз в 18 месяцев|раз в 2 года|раз в 3 года', 'словами');
+  eq(memoEvery({ every: 4, unit: 'week' }), 'раз в 4 недели', 'недели словами');
+  // окно памятки: «Когда» само, недели, история, частота
+  const pv = () => planValue(), set = (id, v) => { document.getElementById(id).value = v; };
+  S.board = 'memo';
+  openMemo('mm4'); // частоты и «Когда» нет
+  memoLogAdd(); $modal.querySelector('.m-log-on').value = '2026-01-15'; memoAuto();
+  eq(pv(), null, 'без частоты');
+  set('m-every', '18'); memoAuto(); eq(pv(), '2027-07-01', '18 месяцев от истории');
+  $modal.querySelector('.m-log-on').value = '2026-03-10'; memoAuto(); eq(pv(), '2027-09-01', 'поправила дату');
+  set('m-plan', '2028-01'); MEMO.ed.touched = true; set('m-every', '6'); memoAuto(); eq(pv(), '2028-01-01', 'выбрала сама');
+  closeModal(); openMemo('mm5'); // свой месяц, истории нет
+  memoLogAdd(); eq(pv() > '2090', false, 'новая дата — пересчёт'); memoLogDel(0); eq(pv(), '2099-01-01', 'убрала строку — месяц вернулся');
+  closeModal(); openMemo('mm1'); // свой месяц при истории 22.10.2025
+  const p1 = pv(); $modal.querySelector('.memo-log textarea').value = 'другое'; memoAuto(); eq(pv(), p1, 'свой месяц не трогать');
+  for (const v of ['0', '-3', '1.5']) { set('m-every', v); eq(Number.isNaN(memoEveryVal()), true, 'частота ' + v); }
+  closeModal(); openMemo('mm6');
+  set('m-plan', '2026-12-17'); document.getElementById('m-plan').dispatchEvent(new Event('change', { bubbles: true })); memoUnit('month'); memoUnit('week'); eq(pv(), '2026-12-17', 'нед. → мес. → нед.');
+  memoLogAdd(); $modal.querySelector('.m-log-on').value = addDays(today(), 5); await saveMemo(); eq($modal.dataset.kind, 'memo', 'будущая дата истории не сохраняется');
+  lastTick = 0; const n0 = MEMO.ed.logs.push({ done_on: '2026-01-01' }, { done_on: '2026-01-02' }); renderMemoLogs();
+  await memoAct('memo-log-del', null, '0'); await memoAct('memo-log-del', null, '0'); eq(MEMO.ed.logs.length, n0 - 1, 'двойной ✕');
+  S.board = null; closeModal(); $modal.innerHTML = ''; $modal.dataset.kind = '';
+  eq(memoShift(memoById('mm3')), memoMonths(today(), 1), '→ у прошедшей записи');
+  if (!memoListHTML().includes('запись ')) bad.push('нет пометки «запись»');
+  const html = renderToday() + reviewList().map(t => t.title).join();
+  for (const m of memos()) if (html.includes(m.title) && !memoEvent(m)) bad.push('в «Сегодня»: ' + m.title);
+  for (const m of memos()) if (!memoListHTML().includes(m.title)) bad.push('нет во вкладке: ' + m.title);
+  if (!boardSVG().includes('board-memo')) bad.push('нет голубого листка');
+  // памятка вещи: ✓ с новым сроком пишется в вещь; прошедший срок не принимается; без срока памятка уходит
+  S.board = 'memo';
+  openMemoDone('mi1');
+  if (!$modal.textContent.includes('Новый срок') || !$modal.textContent.includes('Заменено: Консерва')) bad.push('окно ✓ у вещи');
+  eq(document.getElementById('m-plan').type, 'date', 'новый срок — день'); eq(planValue(), null, 'новый срок пустой');
+  set('m-plan', addDays(today(), -1)); await saveMemoDone(); eq(DB.w_items[0].check_on, '2026-07-31', 'прошедший срок не принимается');
+  set('m-plan', addDays(today(), 500)); await saveMemoDone();
+  eq(DB.w_items[0].check_on, addDays(today(), 500), 'новый срок у вещи'); eq(st('mi1'), 'rest', 'после ✓ не «пора»');
+  openMemoDone('mi2'); await saveMemoDone();
+  eq(DB.w_items[1].check_on, null, 'без срока — снят у вещи'); eq(memoById('mi2'), undefined, 'без срока — памятка ушла');
+  if (!/memo-book" data-id="mi1"[^>]*visibility:hidden/.test(memoListHTML())) bad.push('📅 у вещи видна');
+  if (!/Сроки годности/.test(memoListHTML())) bad.push('нет группы «Сроки годности»');
+  S.board = null; closeModal(); $modal.innerHTML = ''; $modal.dataset.kind = '';
+  const n9 = memos().length;
+  memoLoaded(null, null);
+  if (memos().length !== n9) bad.push('база не ответила — памятки пропали');
+  const on = MEMO.on; MEMO.on = false;
+  if (memos().length || boardSVG().includes('board-memo')) bad.push('таблиц нет, а памятки видны');
+  MEMO.on = on;
+  return { name: 'Памятки', ok: !bad.length, info: bad.join('; ') || `памяток ${memos().length}, пора ${memoNow().length}` };
+}
+function limitTest() {
+  const bad = [], now = new Date(2026, 10, 24, 14, 0).getTime(), iso = (d, h, m = 0) => new Date(2026, 10, d, h, m).toISOString();
+  const row = (week, reset = iso(28, 9), o = {}) => ({ week, week_reset: reset, five: 29, five_reset: iso(24, 18, 10), at: iso(24, 12, 5), ...o }), st = (...a) => limitState(row(...a), now);
+  const eq = (got, want, what) => { if (got !== want) bad.push(`${what}: ${got}, ждали ${want}`); };
+  for (const [w, l] of [[0, ''], [59, ''], [60, 'warn'], [79, 'warn'], [80, 'bad'], [100, 'bad']]) eq(st(w).level, l, w + '%');
+  eq(st(81).used, 81, 'потрачено'); eq(st(105).used, 100, 'больше 100%'); eq(st(-3).used, 0, 'меньше 0');
+  eq(st(84).tip.join('|'), 'Неделя: 84%, обнулится сб 28.11 в 09:00|5 часов: 29%, обнулится сегодня в 18:10|Замер: сегодня в 12:05', 'подсказка');
+  eq(st(81, iso(24, 13)).used, 0, 'срок прошёл'); eq(st(81, iso(24, 13)).tip[0], 'Неделя: 0%', 'срок прошёл, подсказка');
+  eq(st(81, null).tip[0], 'Неделя: 81%', 'нет срока'); eq(limitState(null), null, 'нет строки'); eq(limitState({ week: null }), null, 'нет процента');
+  eq(st(81, iso(28, 9), { five: null }).tip.length, 2, 'нет 5 часов'); eq(st(81, iso(25, 9)).tip[0], 'Неделя: 81%, обнулится завтра в 09:00', 'завтра');
+  const was = LIMIT.row, open = LIMIT.open;
+  limitLoaded([]); eq(renderToday().includes('class="limit'), false, 'нет строки — нет шкалы');
+  limitLoaded([{ week: 81, week_reset: new Date(Date.now() + 864e5).toISOString(), at: new Date().toISOString() }]);
+  eq(/<header class="top today">(?:(?!<\/header>)[\s\S])*<b>81%<\/b>/.test(renderToday()), true, 'шкала в шапке «Сегодня»');
+  limitLoaded(null); eq(renderToday().includes('<b>81%</b>'), true, 'база не ответила — шкала осталась');
+  limitTip(true); eq(renderToday().includes('limit bad open'), true, 'подсказка не закрылась от перерисовки');
+  limitTip(false); eq(renderToday().includes('limit bad open'), false, 'подсказка закрыта');
+  LIMIT.row = was; limitTip(open);
+  return { name: 'Лимит Claude', ok: !bad.length, info: bad.join('; ') || 'цвета, потрачено, обнуление, подсказка' };
+}
+// 7) Журнал ошибок (errlog.js — общий у пяти приложений): всё ловит, личного не пишет, размер ограничен, память закрыта — не падает.
+async function errlogTest() {
+  const bad = [], E = ERRLOG, was = localStorage.getItem(E.KEY), wait = ms => new Promise(r => setTimeout(r, ms));
+  const no = (cond, what) => { if (!cond) bad.push(what); };
+  localStorage.removeItem(E.KEY);
+  const c = (s, q) => E.clean(s, q);
+  for (const [s, q] of [['Unexpected token "Позвонить маме"... is not valid'], ['invalid input syntax for type date: "My secret"', true], ["bad 'My secret", true], ['пишу на mama@mail.ru сегодня'],
+    ['token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc'], ['key sb_publishable_abcdefgh12345'], ['https://site.ru/path?title=Позвонить'], ['пароль: qwerty77'], ['Bearer abcdef'], ['тел 8 912 345-67-89'], ['id 0b0f4c1e-1111-2222-3333-444455556666 нет']])
+    no(!/Позвонить|My secret|mama@|eyJ|abcdefgh|title=|qwerty77|abcdef$|912|0b0f4c1e/.test(c(s, q)), 'личное осталось: ' + c(s, q));
+  no(c("Cannot read properties of null (reading 'dataset')").includes("'dataset'"), 'стёр нужное');
+  no(c('я'.repeat(5000)).length === 300, 'длина');
+  // счётчик, порядок, предел
+  let l = [];
+  for (let i = 0; i < 40; i++) l = E.apply(l, { k: 'js', t: 'e' + i, at: 1e12 + i, v: '' }, 1e12 + 40);
+  no(l.length === 30 && l[0].t === 'e39', 'предел 30');
+  l = E.apply(l, { k: 'js', t: 'e20', at: 1e12 + 50, v: '' }, 1e12 + 50);
+  no(l.length === 30 && l[0].t === 'e20' && l[0].n === 2 && l[0].from === 1e12 + 20, 'счётчик');
+  l = E.apply([], { k: 'net', t: 'a', at: 1e12 }, 1e12); l = E.apply(l, { k: 'net', t: 'b', at: 1e12 + 5000 }, 1e12 + 5000); l = E.apply(l, { k: 'net', t: 'c', at: 1e12 + 99e3 }, 1e12 + 99e3);
+  no(l.length === 1 && l[0].n === 2, 'нет связи — одной строкой, раз в минуту: ' + JSON.stringify(l));
+  no(!E.apply([], { k: 'js', t: 'x', at: 1e12 }, 1e12 + 31 * 864e5).length, 'старше 30 дней');
+  // настоящие сбои
+  setTimeout(() => { null.пробаСбоя; }); Promise.reject(new Error('проба отказа')); console.error(new Error('проба консоли'));
+  console.error({ message: 'Позвонить', details: '', code: '1' }); // ошибка базы — уже записана через fetch
+  await fetch('rest/v1/nope?title=eq.Secret', { method: 'POST', body: 'Secret', headers: { apikey: 'Secret' } });
+  await fetch('http://127.0.0.1:9/rest/v1/tasks?x=Secret').catch(() => { });
+  await fetch('http://127.0.0.1:9/rest/v1/tasks?x=Secret', { method: 'PATCH' }).catch(() => { });
+  const s = document.createElement('script'); s.src = 'no-such-file.js'; document.head.append(s);
+  await wait(1500); E.save();
+  const got = E.list(), txt = E.report(), has = (k, t) => got.some(x => x.k === k && x.t.includes(t));
+  no(has('js', 'test-mock.html:'), 'место сбоя'); no(has('js', 'проба отказа'), 'отказ промиса'); no(has('js', 'проба консоли'), 'console.error');
+  no(has('db', 'POST nope · 5') || has('db', 'POST nope · 4'), 'отказ базы'); no(has('net', 'GET tasks'), 'нет связи'); no(has('netw', 'PATCH tasks'), 'не записалось'); no(has('file', 'no-such-file.js'), 'файл');
+  no(!/Secret|Позвонить/.test(txt), 'личное в тексте для копирования'); no(/Нет связи, не записалось: задачи/.test(txt), 'название таблицы');
+  no(JSON.parse(localStorage.getItem(E.KEY)).length === got.length, 'записалось на устройство');
+  localStorage.setItem(E.KEY, '{испорчено'); no(Array.isArray(E.list()), 'испорченная запись'); E.add('js', 'после порчи'); E.save(); no(E.list().some(x => x.t === 'после порчи'), 'после порчи не пишет');
+  // окно: размер справки не меняется, назад — как было
+  openHelp(); const sh = $modal.querySelector('.sheet'), h = () => { const r = sh.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }, a = h(), html = sh.innerHTML;
+  no(!!sh.querySelector('[data-errlog]'), 'нет кнопки в справке');
+  sh.querySelector('[data-errlog]').click(); no(h() === a, 'окно прыгнуло'); no(sh.querySelectorAll('.errlog .it').length === E.list().length, 'строки');
+  sh.querySelector('.errfoot .btn').click(); no(sh.innerHTML === html && h() === a, 'назад не как было'); closeModal();
+  // памяти нет (песочница без localStorage): приложение работает, журнал живёт в памяти
+  const src = await (await fetch('errlog.js', { cache: 'no-store' })).text(), f = document.createElement('iframe');
+  f.sandbox = 'allow-scripts'; f.hidden = true;
+  const ans = new Promise(r => { addEventListener('message', m => { if (m.source === f.contentWindow) r(m.data); }); setTimeout(() => r('молчит'), 3000); });
+  f.srcdoc = '<script>' + src + '<\/script><script>ERRLOG.add("js","раз");ERRLOG.add("js","два");ERRLOG.save();let ls="есть";try{localStorage.x}catch(e){ls="нет"}parent.postMessage(ls+ERRLOG.list().length,"*")<\/script>';
+  document.body.append(f); const r = await ans; f.remove();
+  no(r === 'нет2', 'без памяти: ' + r);
+  if (was === null) localStorage.removeItem(E.KEY); else localStorage.setItem(E.KEY, was);
+  return { name: 'Журнал ошибок', ok: !bad.length, info: bad.join('; ') || 'ловит 7 видов, личного нет, 30 строк, без памяти работает' };
+}
+// 8) Рабочее приложение (26.11.2026): всегда рабочий режим, личного не видно, свои ключи и кэш.
+async function workTest() {
+  for (let i = 0; i < 50 && !S.loaded; i++) await new Promise(r => setTimeout(r, 100));
+  const bad = [], no = (cond, what) => { if (!cond) bad.push(what); };
+  no(S.space === 'work', 'режим не рабочий'); setSpace('personal'); no(S.space === 'work', 'переключился в личное');
+  no(MODE() === '', 'видна кнопка режима'); no(!S.bg, 'вид за окном включён'); no(!petsShown(), 'питомцы видны');
+  const was = LIMIT.row; limitLoaded([{ week: 81, at: new Date().toISOString() }]);
+  const html = renderToday(); LIMIT.row = was;
+  no(!html.includes('class="limit'), 'шкала лимита Claude');
+  no(!/data-act="(pay|occ|space)"/.test(html), 'кнопка 💳 / ☀ / режима в шапке');
+  for (const x of ['Разобрать шкаф', 'Позвонить в банк', 'Пить воду', 'Оплатить интернет', 'Стоматолог']) no(!html.includes(x), 'личное в «Сегодня»: ' + x);
+  for (const x of ['Сверка ОСВ с журналом проводок', 'Совещание с аудиторами', 'Задача без раздела (работа)']) no(html.includes(x), 'нет рабочего в «Сегодня»: ' + x);
+  const sd = S.showDone; S.showDone = true; const h2 = renderToday(); S.showDone = sd;
+  no(!h2.includes('Сходить на почту'), 'личное в «Сделано сегодня»'); no(h2.includes('Выгрузка для аудита'), 'нет рабочего в «Сделано сегодня»');
+  render(); const nav = document.querySelector('nav.bottom').textContent;
+  no(!/Привычки|Чтение/.test(nav), 'вкладки личного: ' + nav);
+  no(!document.body.classList.contains('bg') && !document.body.classList.contains('pets'), 'фон или питомцы на странице');
+  const secs = renderSections(); for (const x of ['Кулинария', 'Дом', 'Дни рождения']) no(!secs.includes('>' + x + '<'), 'личный раздел: ' + x);
+  no(secs.includes('⟳ Шаблоны'), 'нет «Шаблонов»');
+  openSettings(); const st = $modal.innerHTML; closeModal();
+  for (const a of ['bg-toggle', 'pet-toggle', 'bday-import', 'backup', 'push-box', 'flower-sec']) no(!st.includes(a), 'в настройках личное: ' + a);
+  openSection(S.sections.find(s => s.id === 'w1')); no(!document.getElementById('s-space'), 'выбор режима раздела'); closeModal();
+  localSet('probe', '1'); no(localStorage.getItem('wk.probe') === '1' && localStorage.getItem('tm.probe') === null, 'ключи не wk.*'); localStorage.removeItem('wk.probe');
+  no(memos().length === 0 && loose().length === 0, 'памятки или «По мере» видны');
+  return { name: 'Рабочее приложение: личного не видно', ok: !bad.length, info: bad.join('; ') || 'режим, шапка, «Сегодня», разделы, настройки, ключи' };
+}
+if (location.search.includes('test')) addEventListener('load', async () => {
+  const res = [];
+  for (const t of [workTest, bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
+  window.TEST_RESULT = res;
+  console.log(res.map(r => (r.ok ? '✓ ' : '✗ ') + r.name + ' — ' + r.info).join('\n'));
+  const d = document.createElement('pre');
+  d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;margin:0;padding:8px;font:13px monospace;white-space:pre-wrap;background:' + (res.every(r => r.ok) ? '#1d4d2b' : '#6b1f1f') + ';color:#fff';
+  d.textContent = res.map(r => (r.ok ? '✓ ' : '✗ ') + r.name + ' — ' + r.info).join('\n');
+  document.body.append(d);
+});
+</script>
+</body></html>

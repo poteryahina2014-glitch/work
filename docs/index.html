@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171a26">
+<title>Работа</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"></div>
+<div id="toast"></div>
+<input type="file" id="import-file" accept=".json,application/json" hidden>
+<input type="file" id="bday-file" accept=".csv,.ics,.zip,text/csv,text/calendar,application/zip" multiple hidden>
+<script src="errlog.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.76.1/dist/umd/supabase.js" integrity="sha384-I0S+WEYpKLUT/t1llPKT4+JS+TvKhTBZW6gswQLnxORTICHRt89vwx5dtLl+EfeE" crossorigin="anonymous"></script>
+<script src="version.js"></script>
+<script src="config.js"></script>
+<script src="limit.js"></script>
+<script src="memo.js"></script>
+<script src="board.js"></script>
+<script src="help.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
