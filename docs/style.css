@@ -364,7 +364,7 @@ body.work .pill.mode { border-color: var(--accent); }
 .tpl-row span { color: var(--muted); font-size: 13px; }
 .sheet.wide { max-width: 760px; }
 .wds.months { flex-wrap: wrap; }
-.step { display: grid; grid-template-columns: 20px minmax(0, 1fr) 58px 58px 58px 58px 32px 32px; gap: 6px; margin-bottom: 6px; align-items: center; }
+.step { display: grid; grid-template-columns: 20px 22px minmax(0, 1fr) 58px 58px 58px 58px 32px 32px; gap: 6px; margin-bottom: 6px; align-items: center; }
 .inp.num { padding: 10px 6px; text-align: center; }
 .icon.small { width: 32px; height: 32px; font-size: 14px; }
 .step.head { color: var(--muted); font-size: 12px; margin-bottom: 2px; }
@@ -445,7 +445,14 @@ body.work .pill.mode { border-color: var(--accent); }
 .pcol .task[draggable] { cursor: grab; }
 /* «План» занимает почти всю ширину большого экрана */
 @media (min-width: 900px) { body.v-plan #app { max-width: 1840px; } }
-@media (max-width: 520px) { .step { grid-template-columns: 14px minmax(0, 1fr) 40px 40px 40px 40px 28px 28px; gap: 4px; } .inp.num { padding: 10px 2px; } }
+/* телефон: название шага — отдельной строкой во всю ширину, числа и кнопки — под ним */
+@media (max-width: 520px) {
+  .step { grid-template-columns: 14px 20px repeat(4, minmax(0, 1fr)) 28px 28px; gap: 4px; }
+  .step > [data-k="title"] { grid-column: 3 / -1; }
+  .step > [data-k="start_day"] { grid-column: 3; }
+  .step.head span:nth-child(3) { display: none; }
+  .inp.num { padding: 10px 2px; }
+}
 
 /* Питомцы — свой слой позади задач (личный режим, очень широкий экран) */
 #pets { display: none; }
@@ -882,13 +889,19 @@ textarea.t-howto { width: 100%; min-height: 110px; resize: vertical; font: inher
 /* пустые ячейки окошка на «Сегодня» — той же высоты, что строка задачи */
 .period .scell { --h: 50px; margin: 0 0 8px; border-radius: 12px; padding: 4px 12px; }
 .period .scell.empty { min-height: 50px; }
-.t-subs .subrow { grid-template-columns: 32px minmax(0, 1fr) 32px 32px; }
+.t-subs .subrow { grid-template-columns: 32px 22px minmax(0, 1fr) 32px 32px; }
 .t-move { gap: 6px; margin: 2px 0 6px; flex-wrap: wrap; }
 .t-move label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; flex: 1; }
 .t-move select { flex: 1; min-width: 0; padding: 6px 8px; }
 
 /* подпункт ↔ задача */
-#f-subs .subrow { grid-template-columns: 32px minmax(0, 1fr) 32px 32px; }
+#f-subs .subrow { grid-template-columns: 32px 22px minmax(0, 1fr) 32px 32px; }
+/* ▲▼ — сдвинуть шаг или подпункт на одно место */
+.mv { display: flex; flex-direction: column; align-items: center; }
+.icon.tiny { width: 22px; height: 16px; font-size: 10px; line-height: 1; padding: 0; color: var(--accent); }
+.icon.tiny:disabled { color: var(--border); cursor: default; }
+.step.flash { animation: mvflash 1.2s ease-out; border-radius: 8px; }
+@keyframes mvflash { from { background: color-mix(in srgb, var(--accent) 25%, transparent); } to { background: transparent; } }
 .sheet.merge { height: min(620px, 88vh); display: flex; flex-direction: column; }
 .sheet.merge > * { flex-shrink: 0; }
 .sheet.merge #merge-q { margin-bottom: 10px; }

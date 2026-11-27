@@ -3628,7 +3628,7 @@ function renderSubs() {
   const box = document.getElementById('f-subs-arch');
   if (box) { box.hidden = !nArch; box.textContent = `${e.showArch ? '▾' : '▸'} Архив · ${nArch}`; }
   document.getElementById('f-subs').innerHTML = S.edit.checklist.map((s, i) => arch && s.d && !e.showArch ? '' : `<div class="subrow${arch && s.d ? ' arch' : ''}">
-      <button class="sub-box ${s.d ? 'on' : ''}" data-act="sub-m" data-v="${i}">${s.d ? '✓' : ''}</button>
+      <button class="sub-box ${s.d ? 'on' : ''}" data-act="sub-m" data-v="${i}">${s.d ? '✓' : ''}</button>${mvBtns('sub-mv', i, i, e.checklist.length, 'подпункт')}
       <input class="inp" data-sub="${i}" placeholder="Что сделать" value="${esc(s.t)}"${arch && s.d && s.on ? ` aria-label="Сделано ${payDate(s.on)}"` : ''}>
       ${S.edit.id ? `<button class="icon small" data-act="sub-up" data-v="${i}" aria-label="Сделать отдельной задачей">⤴</button>` : '<span></span>'}
       <button class="icon small" data-act="sub-del" data-v="${i}" title="Убрать">✕</button>
@@ -4566,9 +4566,10 @@ function openTemplate(tpl) {
 
 function renderSteps() {
   const num = (i, k, ph) => `<input class="inp num" type="number" min="1" max="31" data-step="${i}" data-k="${k}" placeholder="${ph}" value="${S.tpl.steps[i][k] || ''}">`;
-  document.getElementById('t-steps').innerHTML = '<div class="step head"><span>№</span><span>Шаг</span><span>с</span><span>до</span><span>мес.</span><span>часов</span><span></span><span></span></div>'
-    + S.tpl.steps.map((s, i) => `<div class="step">
-      <span class="step-n">${i + 1}</span>
+  const flash = S.tpl.flash; S.tpl.flash = null;
+  document.getElementById('t-steps').innerHTML = '<div class="step head"><span>№</span><span></span><span>Шаг</span><span>с</span><span>до</span><span>мес.</span><span>часов</span><span></span><span></span></div>'
+    + S.tpl.steps.map((s, i) => `<div class="step${flash === i ? ' flash' : ''}">
+      <span class="step-n">${i + 1}</span>${mvBtns('t-step-mv', i, i, S.tpl.steps.length, 'шаг')}
       <input class="inp" data-step="${i}" data-k="title" placeholder="Что сделать" value="${esc(s.title || '')}">
       ${num(i, 'start_day', 'с')}${num(i, 'due_day', 'до')}
       <input class="inp num" type="number" min="1" max="12" data-step="${i}" data-k="month" title="Месяц после конца периода" value="${s.month || 1}">
@@ -4577,7 +4578,7 @@ function renderSteps() {
       <button class="icon small" data-act="t-del-step" data-v="${i}" title="Убрать шаг">✕</button>
     </div>
     <div class="t-subs">${(S.tpl.howOpen || []).includes(i) ? `<textarea class="inp t-howto" data-step="${i}" data-k="howto" placeholder="Как делать">${esc(s.howto || '')}</textarea>` : ''}${(s.subs || []).map((x, j) => `<div class="subrow">
-        <span class="sub-dash">└</span>
+        <span class="sub-dash">└</span>${mvBtns('t-sub-mv', `${i}:${j}`, j, s.subs.length, 'подзадачу')}
         <input class="inp" data-tstep="${i}" data-tsub="${j}" placeholder="Подзадача" value="${esc(x)}">
         <button class="icon small" data-act="t-sub-up" data-v="${i}:${j}" aria-label="Сделать отдельным шагом">⤴</button>
         <button class="icon small" data-act="t-del-sub" data-v="${i}:${j}" aria-label="Убрать">✕</button>
@@ -4587,6 +4588,24 @@ function renderSteps() {
       <div class="row t-after"><span class="row"><button class="link small" data-act="t-add-sub" data-v="${i}">+ подзадача</button>${S.tpl.steps.length > 1 ? `<button class="link small" data-act="t-move" data-v="${i}">⤵ в подзадачи</button>` : ''}</span>
         <label>после шагов <input class="inp" data-step="${i}" data-k="after" placeholder="напр. 1, 2" value="${(s.after || []).join(', ')}"></label></div></div>`).join('');
 }
+
+// ▲▼ — сдвинуть на одно место (её пункт «порядок везде», эскиз «Порядок шагов и подзадач.html», 27.11.2026).
+// v — что двигаем (номер шага или «шаг:подзадача»), i — место в списке, n — длина списка.
+const mvBtns = (act, v, i, n, what) => `<span class="mv"><button class="icon tiny" data-act="${act}" data-v="${v}" data-d="-1" aria-label="Поднять ${what}"${i === 0 ? ' disabled' : ''}>▲</button><button class="icon tiny" data-act="${act}" data-v="${v}" data-d="1" aria-label="Опустить ${what}"${i === n - 1 ? ' disabled' : ''}>▼</button></span>`;
+const swapAt = (list, i, j) => { if (j < 0 || j >= list.length) return false; [list[i], list[j]] = [list[j], list[i]]; return true; };
+// Шаг едет с подзадачами и инструкцией; номера в «после шагов» у всех шагов пересчитываются.
+function moveStep(i, d) {
+  const st = S.tpl.steps, j = i + d;
+  if (!swapAt(st, i, j)) return;
+  const A = i + 1, B = j + 1;
+  st.forEach(x => { if (x.after) x.after = x.after.map(n => (n === A ? B : n === B ? A : n)); });
+  S.tpl.howOpen = (S.tpl.howOpen || []).map(k => (k === i ? j : k === j ? i : k));
+  S.tpl.moveFrom = null;
+  S.tpl.flash = j;
+  renderSteps();
+}
+function moveTplSub(i, j, d) { if (swapAt(S.tpl.steps[i].subs || [], j, j + d)) renderSteps(); }
+function moveEditSub(i, d) { if (swapAt(S.edit.checklist, i, i + d)) renderSubs(); }
 
 // Подзадача → отдельный шаг сразу после своего (сроки и месяц — как у шага); номера в «после шагов» сдвигаются.
 function stepFromSub(i, j) {
@@ -5113,6 +5132,9 @@ document.addEventListener('click', async ev => {
         $modal.querySelector(`[data-sub="${S.edit.checklist.length - 1}"]`).focus();
         break;
       case 'sub-del': S.edit.checklist.splice(+v, 1); renderSubs(); break;
+      case 'sub-mv': moveEditSub(+v, +el.dataset.d); break;
+      case 't-step-mv': moveStep(+v, +el.dataset.d); break;
+      case 't-sub-mv': { const [a, b] = v.split(':').map(Number); moveTplSub(a, b, +el.dataset.d); break; }
       case 't-how': { const o = (S.tpl.howOpen ||= []), n = +v; o.includes(n) ? o.splice(o.indexOf(n), 1) : o.push(n); renderSteps(); break; }
       case 't-add-sub': (S.tpl.steps[+v].subs ||= []).push(''); renderSteps(); break;
       case 't-sub-up': stepFromSub(...v.split(':').map(Number)); break;
