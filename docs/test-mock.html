@@ -467,9 +467,62 @@ async function moveTest() {
   } finally { S.tpl = null; S.edit = null; await load(); }
   return { name: '▲▼ Порядок шагов и подзадач', ok: !bad.length, info: bad.join('; ') || 'шаг с подзадачами и 📖, «после шагов», подзадача шаблона, подпункт задачи' };
 }
+// 13) 🔒 «Делать после» между блоками и у подпунктов (27.11.2026): замочек, «Всё равно отметить?», поиск в окне задачи.
+async function lockTest() {
+  for (let i = 0; i < 50 && !S.loaded; i++) await new Promise(r => setTimeout(r, 100));
+  const bad = [], no = (cond, what) => { if (!cond) bad.push(what); }, ask = window.confirm, wait = ms => new Promise(r => setTimeout(r, ms));
+  let asked = 0;
+  try {
+    // задача wk2 (раздел w1) ждёт wk1 (раздел w2); подпункт «Б» у wk4 ждёт подпункт «А» той же задачи и задачу wk1
+    await call(sb.from('tasks').update({ after_ids: ['wk1'] }).eq('id', 'wk2'));
+    await call(sb.from('tasks').update({ checklist: [{ t: 'А', d: false, id: 'sa' }, { t: 'Б', d: false, id: 'sb', after: ['wk4/sa'] }] }).eq('id', 'wk4'));
+    await load();
+    let h = taskRow(byId('wk2'), {});
+    no(/🔒 ждёт: «Сверка ОСВ с журналом проводок» · Сверки/.test(h), 'нет замочка задачи из другого раздела: ' + (h.match(/🔒[^<]*/) || [''])[0]);
+    h = taskRow(byId('wk4'), {});
+    no(/class="sub lk"[^>]*data-v="1"[\s\S]*?ждёт: «А»/.test(h), 'нет замочка у подпункта (соседний — без названия задачи)');
+    no(!/class="sub lk"[^>]*data-v="0"/.test(h), 'замочек у подпункта, который ничего не ждёт');
+    window.confirm = () => { asked++; return false; };
+    await toggleSub(byId('wk4'), 1);
+    no(asked === 1 && !byId('wk4').checklist[1].d, '«Всё равно отметить?» не спросил или отметил');
+    window.confirm = () => true;
+    await toggleSub(byId('wk4'), 0); await load();
+    h = taskRow(byId('wk4'), {});
+    no(!/class="sub lk"/.test(h), 'замочек не снялся, когда «А» сделано');
+    // окно задачи: поиск задачи из другого блока, подпункт — и подпункты
+    openEdit(byId('wk3'));
+    no(document.getElementById('f-after-box'), 'нет «Делать после» в окне');
+    renderAfterRes('task', 'сверка');
+    const opts = [...$modal.querySelectorAll('#af-res-task [data-act="af-add"]')].map(b => b.textContent);
+    no(opts.includes('Сверка ОСВ с журналом проводок') && !opts.some(o => o.includes('›')), 'поиск для задачи: ' + opts.join('|'));
+    await afterAdd('task', 'wk1'); no(S.edit.after_ids.includes('wk1') && $modal.querySelector('#f-after-box .chip'), 'задача не выбралась');
+    S.edit.checklist = [{ t: 'Свой', d: false }]; S.edit.subPick = 0; renderSubs();
+    renderAfterRes('0', 'Б');
+    const so = [...$modal.querySelectorAll('#af-res-0 [data-act="af-add"]')].map(b => b.dataset.v);
+    no(so.includes('wk4/sb'), 'поиск для подпункта без подпунктов: ' + so.join('|'));
+    await afterAdd('0', 'wk4/sb'); no((S.edit.checklist[0].after || []).includes('wk4/sb'), 'подпункт не выбрался');
+    no(cleanSubs(S.edit.checklist)[0].after[0] === 'wk4/sb', 'cleanSubs теряет «после»');
+    closeModal(); S.edit = null;
+    // подпункт без постоянного номера получает его при выборе
+    openEdit(byId('wkev')); S.edit.subPick = null;
+    await call(sb.from('tasks').update({ checklist: [{ t: 'Без номера', d: false }] }).eq('id', 'wk1')); await load();
+    openEdit(byId('wkev')); S.edit.checklist = [{ t: 'X', d: false }];
+    await afterAdd('0', 'wk1#0');
+    const sid = (byId('wk1').checklist[0] || {}).id;
+    no(sid && (S.edit.checklist[0].after || [])[0] === 'wk1/' + sid, 'номер подпункта не выдан: ' + JSON.stringify(S.edit.checklist[0]));
+    closeModal(); S.edit = null;
+  } finally {
+    window.confirm = ask;
+    await call(sb.from('tasks').update({ after_ids: null }).eq('id', 'wk2'));
+    await call(sb.from('tasks').update({ checklist: null }).eq('id', 'wk4'));
+    await call(sb.from('tasks').update({ checklist: null }).eq('id', 'wk1'));
+    await load();
+  }
+  return { name: '🔒 Делать после между блоками и у подпунктов', ok: !bad.length, info: bad.join('; ') || 'замочек, переспрашивает, снимается, поиск, номер подпункта' };
+}
 if (location.search.includes('test')) addEventListener('load', async () => {
   const res = [];
-  for (const t of [workTest, tplNoTest, blockTest, syncTest, moveTest,bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
+  for (const t of [workTest, tplNoTest, blockTest, syncTest, moveTest, lockTest,bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
   window.TEST_RESULT = res;
   console.log(res.map(r => (r.ok ? '✓ ' : '✗ ') + r.name + ' — ' + r.info).join('\n'));
   const d = document.createElement('pre');

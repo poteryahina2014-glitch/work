@@ -331,7 +331,28 @@ const waitsFor = t => (t.after_ids || []).map(byId).filter(x => x && !x.done_on)
 
 // Подпункты задачи: [{t: текст, d: сделано}]
 const subsOf = t => Array.isArray(t.checklist) ? t.checklist : [];
-const cleanSubs = list => list.map(s => ({ t: (s.t || '').trim(), d: !!s.d, ...(s.d && s.on ? { on: s.on } : {}) })).filter(s => s.t);
+// id — постоянный номер подпункта (на него ссылаются замочки других подпунктов), after — чего подпункт ждёт
+const cleanSubs = list => list.map(s => ({ t: (s.t || '').trim(), d: !!s.d, ...(s.d && s.on ? { on: s.on } : {}),
+  ...(s.id ? { id: s.id } : {}), ...(s.after && s.after.length ? { after: [...s.after] } : {}) })).filter(s => s.t);
+
+// ---------- замочек «делать после» между блоками и у подпунктов (её пункт, эскиз «Следом с замочком.html», 27.11.2026) ----------
+// Ссылка: 'id задачи' или 'id задачи/id подпункта'. Задача ждёт только задачи (after_ids, uuid[]), подпункт — задачи и подпункты
+// (checklist[].after). Замочек не запрещает, а переспрашивает «Всё равно отметить?» (её решение).
+const rid = () => Math.random().toString(36).slice(2, 9);
+function refItem(ref) {
+  const [tid, sid] = String(ref).split('/');
+  const t = (S.edit && S.edit.id && S.edit.id === tid ? S.edit : null) || byId(tid);
+  if (!t) return null; // удалена или давно сделана — не ждём
+  if (!sid) return { t, title: t.title, done: !!t.done_on };
+  const s = subsOf(t).find(x => x.id === sid);
+  return s ? { t, s, title: `${t.title} › ${s.t}`, done: !!s.d } : null;
+}
+const subWaits = s => (s.d ? [] : (s.after || []).map(refItem).filter(x => x && !x.done));
+const blockName = t => { const p = t.project_id && (S.allProjects || []).find(x => x.id === t.project_id); return p ? p.title : (sectionOf(t) || {}).name || ''; };
+// «Название» · блок — блок пишем, если ждём из другого блока или раздела
+const waitLabel = (x, t) => `«${esc(x.s && x.t.id === t.id ? x.s.t : x.title)}»${(x.t.project_id || null) !== (t.project_id || null) || (!t.project_id && x.t.section_id !== t.section_id)
+  ? (blockName(x.t) ? ' · ' + esc(blockName(x.t)) : '') : ''}`;
+const waitAsk = (what, w) => confirm(`«${what}» ждёт ${w.map(x => '«' + x.title + '»').join(', ')} — ещё не сделано. Всё равно отметить?`);
 // У рецептов сделанные подпункты прячутся в архив (раньше — у «вдохновения»): on — день, когда отмечен.
 const subArch = t => isRecipe(t);
 const markSub = (s, d) => { const x = { ...s, d }; if (d) x.on = today(); else delete x.on; return x; };
@@ -347,6 +368,7 @@ async function resetRepeat(t) {
 
 async function toggleSub(t, i) {
   const old = subsOf(t);
+  if (old[i] && !old[i].d && subWaits(old[i]).length && !waitAsk(old[i].t, subWaits(old[i]))) return;
   t.checklist = old.map((s, k) => k === i ? markSub(s, !s.d) : s);
   render();
   await call(sb.from('tasks').update({ checklist: t.checklist }).eq('id', t.id));
@@ -460,12 +482,14 @@ function taskRow(t, opts = {}) {
   const waits = opts.done ? [] : waitsFor(t);
   if (waits.length) {
     const later = planDay(t) && waits.some(w => !planDay(w) || planDay(w) > planDay(t));
-    meta.unshift(`<span class="lock ${later ? 'late' : ''}" title="${later ? 'Эти шаги ещё не запланированы раньше' : ''}">🔒 ждёт: ${waits.map(w => esc(w.title)).join(', ')}</span>`);
+    meta.unshift(`<span class="lock ${later ? 'late' : ''}" title="${later ? 'Эти шаги ещё не запланированы раньше' : ''}">🔒 ждёт: ${waits.map(w => waitLabel({ t: w, title: w.title }, t)).join(', ')}</span>`);
   }
   // подпункты видны под задачей и отмечаются прямо там (не в календарных отметках и не у сделанных)
   const shownSubs = subs.map((s, i) => [s, i]).filter(([s]) => !(s.d && subArch(t)));
   const subList = shownSubs.length && !opts.mark && !opts.done
-    ? `<div class="subs">${shownSubs.map(([s, i]) => `<button class="sub ${s.d ? 'on' : ''}" data-act="sub" data-id="${t.id}" data-v="${i}"><i>${s.d ? '✓' : ''}</i><span>${esc(s.t)}</span></button>`).join('')}</div>`
+    ? `<div class="subs">${shownSubs.map(([s, i]) => { const w = subWaits(s); return w.length
+      ? `<button class="sub lk" data-act="sub" data-id="${t.id}" data-v="${i}"><i>🔒</i><span>${esc(s.t)}<small class="lock">ждёт: ${w.map(x => waitLabel(x, t)).join(', ')}</small></span></button>`
+      : `<button class="sub ${s.d ? 'on' : ''}" data-act="sub" data-id="${t.id}" data-v="${i}"><i>${s.d ? '✓' : ''}</i><span>${esc(s.t)}</span></button>`; }).join('')}</div>`
     : '';
   const picked = S.pick && S.pick.has(t.id);
   const dusty = !opts.done && t.decor === 'dust' && petLate(t) >= lim('dust');
@@ -3472,8 +3496,9 @@ function openEdit(t) {
       <div class="row"><button class="pill" data-act="size" data-v="" id="f-size-def">Нет</button>${Object.entries(SIZES).map(([k, z]) => `<button class="pill" data-act="size" data-v="${k}">${z.icon} ${z.name}</button>`).join('')}</div></div>
     <div class="field" id="f-slot-box"><label>Когда</label>
       <div class="row"><button class="pill" data-act="slot" data-v="">Без окошка</button>${Object.entries(SLOTS).map(([k, s]) => `<button class="pill" data-act="slot" data-v="${k}">${s.name}</button>`).join('')}</div></div>` : ''}
-    ${e.project_id && projectTasks(e.project_id).some(x => x.id !== e.id) ? `<div class="field"><label>Делать после</label>
-      <div class="wds after">${projectTasks(e.project_id).filter(x => x.id !== e.id).map(x => `<button class="pill" data-act="after" data-v="${x.id}">${x.done_on ? '✓ ' : ''}${esc(x.title)}</button>`).join('')}</div></div>` : ''}
+    ${S.space === 'work' ? `<div class="field"><label>Делать после</label>
+      ${e.project_id && projectTasks(e.project_id).some(x => x.id !== e.id) ? `<div class="wds after">${projectTasks(e.project_id).filter(x => x.id !== e.id).map(x => `<button class="pill" data-act="after" data-v="${x.id}">${x.done_on ? '✓ ' : ''}${esc(x.title)}</button>`).join('')}</div>` : ''}
+      <div id="f-after-box"></div></div>` : ''}
     </div><div>
     ${S.space === 'personal' || e.pet ? `<div class="field" id="f-pet-box"><label>Питомец</label>
       <div class="row">${[['', 'Нет'], ...Object.keys(PETS).filter(petOn).map(p => [p, PETS[p].icon + ' ' + esc(petName(p))])]
@@ -3495,6 +3520,7 @@ function openEdit(t) {
   document.getElementById('f-remind').onchange = ev => { e.remind_at = ev.target.value || null; syncEdit(); };
   for (const id of ['f-on', 'f-off', 'f-anchor']) document.getElementById(id).oninput = syncCycle;
   renderSubs();
+  renderAfterBox();
   renderSpent();
   if (!parent) renderKids();
   syncEdit();
@@ -3631,12 +3657,76 @@ function renderSubs() {
       <button class="sub-box ${s.d ? 'on' : ''}" data-act="sub-m" data-v="${i}">${s.d ? '✓' : ''}</button>${mvBtns('sub-mv', i, i, e.checklist.length, 'подпункт')}
       <input class="inp" data-sub="${i}" placeholder="Что сделать" value="${esc(s.t)}"${arch && s.d && s.on ? ` aria-label="Сделано ${payDate(s.on)}"` : ''}>
       ${S.edit.id ? `<button class="icon small" data-act="sub-up" data-v="${i}" aria-label="Сделать отдельной задачей">⤴</button>` : '<span></span>'}
+      ${S.space === 'work' ? `<button class="icon small ${(s.after || []).length ? 'lock-on' : ''}" data-act="sub-lock" data-v="${i}" aria-label="Делать после…">🔒</button>` : '<span></span>'}
       <button class="icon small" data-act="sub-del" data-v="${i}" title="Убрать">✕</button>
-    </div>`).join('');
+    </div>${(s.after || []).length || e.subPick === i ? `<div class="subafter">${afterChips(s.after || [], i)}${e.subPick === i ? afterInput(i) : ''}</div>` : ''}`).join('');
+}
+
+// «Делать после» в окне задачи: плашки выбранного + поиск по невыполненным рабочим задачам (у подпункта — и по подпунктам).
+// for — 'task' (сама задача) или номер подпункта.
+const afterChips = (refs, f) => refs.map(r => { const x = refItem(r);
+  return `<span class="chip">${x ? '🔒 ' + waitLabel(x, S.edit) : '(удалено)'}<button class="icon tiny" data-act="af-del" data-for="${f}" data-v="${esc(r)}" aria-label="Убрать">✕</button></span>`; }).join('');
+const afterInput = f => `<input class="inp af-q" data-afq="${f}" placeholder="+ ${f === 'task' ? 'задача' : 'задача или подпункт'} из любого блока — начни писать" autocomplete="off">
+  <div class="af-res" id="af-res-${f}"></div>`;
+function renderAfterBox() {
+  const box = document.getElementById('f-after-box');
+  if (!box) return;
+  const e = S.edit, same = e.project_id ? projectTasks(e.project_id).map(x => x.id) : [];
+  box.innerHTML = afterChips((e.after_ids || []).filter(id => !same.includes(id)), 'task') + afterInput('task');
+}
+function afterCands(f, q) {
+  const e = S.edit, ql = q.trim().toLowerCase();
+  if (!ql) return [];
+  const isTask = f === 'task';
+  const chosen = isTask ? e.after_ids || [] : e.checklist[f].after || [];
+  const same = isTask && e.project_id ? projectTasks(e.project_id).map(x => x.id) : [];
+  const pool = S.tasks.filter(x => !x.done_on && spaceOf(x) === 'work' && x.id !== e.id && !isGone(x));
+  const out = [];
+  for (const x of pool) if (!same.includes(x.id) && !chosen.includes(x.id)) out.push({ ref: x.id, label: x.title, grp: blockName(x), t: x });
+  if (!isTask) {
+    for (const x of (e.id ? [e] : []).concat(pool)) subsOf(x).forEach((s, k) => {
+      if (s.d || !s.t || (x === e && k === +f)) return;
+      const ref = s.id ? `${x.id}/${s.id}` : `${x.id}#${k}`;
+      if (!chosen.includes(ref)) out.push({ ref, label: `${x.title} › ${s.t}`, grp: blockName(x), t: x });
+    });
+  }
+  return out.filter(o => o.label.toLowerCase().includes(ql)).slice(0, 12);
+}
+function renderAfterRes(f, q) {
+  const res = document.getElementById('af-res-' + f);
+  if (!res) return;
+  const list = afterCands(f, q);
+  const grps = [...new Set(list.map(o => o.grp))];
+  res.innerHTML = !q.trim() ? '' : !list.length ? '<div class="hint">Ничего не нашлось</div>'
+    : `<div class="pick">${grps.map(g => `<div class="g">${esc(g || 'Без раздела')}</div>`
+      + list.filter(o => o.grp === g).map(o => `<button class="o" data-act="af-add" data-for="${f}" data-v="${esc(o.ref)}">${esc(o.label)}</button>`).join('')).join('')}</div>`;
+}
+async function afterAdd(f, ref) {
+  const e = S.edit;
+  if (ref.includes('#')) {
+    // у подпункта ещё нет постоянного номера — даём; у чужой задачи сохраняем сразу
+    const [tid, k] = ref.split('#'), sid = rid();
+    if (tid === e.id) e.checklist[+k] = { ...e.checklist[+k], id: sid };
+    else {
+      const t = byId(tid);
+      t.checklist = subsOf(t).map((s, j) => (j === +k ? { ...s, id: sid } : s));
+      await call(sb.from('tasks').update({ checklist: t.checklist }).eq('id', tid));
+    }
+    ref = `${tid}/${sid}`;
+  }
+  if (f === 'task') { e.after_ids = [...new Set([...(e.after_ids || []), ref])]; renderAfterBox(); }
+  else { const s = e.checklist[+f]; e.checklist[+f] = { ...s, after: [...new Set([...(s.after || []), ref])] }; renderSubs(); }
+  const inp = $modal.querySelector(`[data-afq="${f}"]`); if (inp) inp.focus();
+}
+function afterDel(f, ref) {
+  const e = S.edit;
+  if (f === 'task') { e.after_ids = (e.after_ids || []).filter(x => x !== ref); renderAfterBox(); }
+  else { const s = e.checklist[+f]; e.checklist[+f] = { ...s, after: (s.after || []).filter(x => x !== ref) }; renderSubs(); }
 }
 
 document.addEventListener('input', ev => {
   if (ev.target.id === 'merge-q' && S.merge) { S.merge.q = ev.target.value; renderMerge(); return; }
+  if (ev.target.dataset.afq !== undefined && S.edit) { renderAfterRes(ev.target.dataset.afq, ev.target.value); return; }
   const i = ev.target.dataset.sub;
   if (i !== undefined && S.edit) S.edit.checklist[i].t = ev.target.value;
   const k = ev.target.dataset.kid;
@@ -3711,6 +3801,8 @@ async function mergeInto(t, to) {
 // Галочка в окне уже сохранённой задачи сохраняется сразу (даже если окно закроют без «Сохранить»).
 async function toggleSubModal(i) {
   const e = S.edit;
+  const w = subWaits(e.checklist[i]);
+  if (w.length && !waitAsk(e.checklist[i].t, w)) return;
   e.checklist[i] = markSub(e.checklist[i], !e.checklist[i].d);
   renderSubs();
   if (!e.id) return;
@@ -4605,7 +4697,7 @@ function moveStep(i, d) {
   renderSteps();
 }
 function moveTplSub(i, j, d) { if (swapAt(S.tpl.steps[i].subs || [], j, j + d)) renderSteps(); }
-function moveEditSub(i, d) { if (swapAt(S.edit.checklist, i, i + d)) renderSubs(); }
+function moveEditSub(i, d) { if (swapAt(S.edit.checklist, i, i + d)) { S.edit.subPick = null; renderSubs(); } }
 
 // Подзадача → отдельный шаг сразу после своего (сроки и месяц — как у шага); номера в «после шагов» сдвигаются.
 function stepFromSub(i, j) {
@@ -5120,7 +5212,12 @@ document.addEventListener('click', async ev => {
       case 'decor': S.edit.decor = v || null; syncEdit(); break;
       case 'view': $bubble.hidden = true; S.view = v; S.pick = null; localSet('view', v); render(); scrollTo(0, 0); break;
       // после отметки строка исчезает и список сдвигается: второй щелчок двойного нажатия попал бы в соседнюю задачу
-      case 'done': if (tooSoon()) break; el.classList.add('ok'); await complete(byId(id)); break;
+      case 'done': {
+        if (tooSoon()) break;
+        const w = waitsFor(byId(id)).map(x => ({ title: x.title }));
+        if (w.length && !waitAsk(byId(id).title, w)) break;
+        el.classList.add('ok'); await complete(byId(id)); break;
+      }
       case 'undo': if (tooSoon()) break; await undo(byId(id)); break;
       case 'sub': await toggleSub(byId(id), +v); break;
       case 'pweek': S.planWeek = +el.dataset.n ? addDays(S.planWeek || weekStart(today()), 7 * el.dataset.n) : null; render(); break;
@@ -5131,8 +5228,11 @@ document.addEventListener('click', async ev => {
         renderSubs();
         $modal.querySelector(`[data-sub="${S.edit.checklist.length - 1}"]`).focus();
         break;
-      case 'sub-del': S.edit.checklist.splice(+v, 1); renderSubs(); break;
+      case 'sub-del': S.edit.checklist.splice(+v, 1); S.edit.subPick = null; renderSubs(); break;
       case 'sub-mv': moveEditSub(+v, +el.dataset.d); break;
+      case 'sub-lock': S.edit.subPick = S.edit.subPick === +v ? null : +v; renderSubs(); { const inp = $modal.querySelector(`[data-afq="${v}"]`); if (inp) inp.focus(); } break;
+      case 'af-add': await afterAdd(el.dataset.for, v); break;
+      case 'af-del': afterDel(el.dataset.for, v); break;
       case 't-step-mv': moveStep(+v, +el.dataset.d); break;
       case 't-sub-mv': { const [a, b] = v.split(':').map(Number); moveTplSub(a, b, +el.dataset.d); break; }
       case 't-how': { const o = (S.tpl.howOpen ||= []), n = +v; o.includes(n) ? o.splice(o.indexOf(n), 1) : o.push(n); renderSteps(); break; }

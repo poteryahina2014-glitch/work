@@ -895,7 +895,22 @@ textarea.t-howto { width: 100%; min-height: 110px; resize: vertical; font: inher
 .t-move select { flex: 1; min-width: 0; padding: 6px 8px; }
 
 /* подпункт ↔ задача */
-#f-subs .subrow { grid-template-columns: 32px 22px minmax(0, 1fr) 32px 32px; }
+#f-subs .subrow { grid-template-columns: 32px 22px minmax(0, 1fr) 32px 32px 32px; }
+/* замочек «делать после»: подпункт ждёт — 🔒 вместо квадратика, серый, под ним — чего ждёт */
+.sub.lk i { border-style: dashed; font-size: 10px; line-height: 14px; }
+.sub.lk > span { color: var(--muted); }
+.sub small.lock { display: block; color: var(--warn); font-size: 12px; }
+.icon.small.lock-on { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); }
+.subafter { margin: -2px 0 8px 60px; }
+#f-after-box { margin-top: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; background: color-mix(in srgb, var(--warn) 15%, transparent); border-radius: 14px; padding: 2px 4px 2px 10px; font-size: 13px; margin: 0 4px 4px 0; }
+.chip .icon.tiny { color: var(--muted); }
+.af-q { margin-top: 2px; }
+.af-res .pick { border: 1px solid var(--border); border-radius: 10px; margin-top: 4px; max-height: 220px; overflow-y: auto; }
+.af-res .g { color: var(--muted); font-size: 12px; padding: 4px 10px; background: var(--track); }
+.af-res .o { display: block; width: 100%; text-align: left; padding: 7px 10px; border-top: 1px solid var(--border); font-size: 14px; color: inherit; }
+.af-res .o:hover { background: var(--track); }
+.af-res .hint { margin-top: 4px; }
 /* ▲▼ — сдвинуть шаг или подпункт на одно место */
 .mv { display: flex; flex-direction: column; align-items: center; }
 .icon.tiny { width: 22px; height: 16px; font-size: 10px; line-height: 1; padding: 0; color: var(--accent); }
