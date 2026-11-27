@@ -37,7 +37,7 @@ const S = {
   projects: [],
   tpl: null,              // шаблон в окне редактирования
   rview: localGet('rview') || 'list', // «Чтение»: списком или плиткой
-  showDone: localGet('done') === '1', // показывать выполненные («Сделано сегодня», отметки в календаре)
+  showDone: WORK_APP || localGet('done') === '1', // показывать выполненные (в рабочем приложении — всегда, её решение 26.11.2026) («Сделано сегодня», отметки в календаре)
   bg: !WORK_APP && localGet('bg') !== '0', // вид за окном на фоне (в рабочем приложении — нет)
   noDate: localGet('nodate') === '1', // «Разделы»: только задачи без срока
   sizes: (localGet('sizes') || '').split(',').filter(x => ['quick', 'mid', 'none'].includes(x)), // «Разделы»: показать только эти размеры (пусто — все)
@@ -376,7 +376,20 @@ async function complete(t, doneOn = today()) {
   const next = S.tasks.find(x => x.id === t.id);
   let msg = next && !next.done_on && next.due_date ? `Готово! Следующий раз: ${dateLabel(next.due_date)}` : 'Готово!';
   if (woke) msg += ` На сегодня добавлено: ${woke}`;
-  toast(msg, async () => { await call(sb.rpc('undo_last', { p_task: t.id })); await sleepKids(t); await load(); });
+  // сделан последний шаг блока — блок сам уходит в архив; «Отменить» снимает и отметку, и архив (её решение 26.11.2026)
+  const p = t.project_id && S.projects.find(x => x.id === t.project_id);
+  const steps = p ? projectTasks(p.id) : [];
+  const arch = p && steps.length && steps.every(x => x.done_on);
+  if (arch) {
+    await call(sb.from('projects').update({ archived: true }).eq('id', p.id));
+    await load();
+    msg = `Блок «${p.title}» готов — в архиве`;
+  }
+  toast(msg, async () => {
+    await call(sb.rpc('undo_last', { p_task: t.id })); await sleepKids(t);
+    if (arch) await call(sb.from('projects').update({ archived: false }).eq('id', p.id));
+    await load();
+  });
 }
 
 async function undo(t) {
@@ -2763,7 +2776,7 @@ function openSettings() {
     <div class="menu">
       <button class="btn" data-act="archive">📦 Архив сделанного и графики</button>
       ${WORK_APP ? '' : `<button class="btn" data-act="backup">💾 Резервная копия</button>`}
-      <button class="btn ${S.showDone ? 'on' : ''}" data-act="show-done">${S.showDone ? '✓ ' : ''}Показывать выполненные</button>
+      ${WORK_APP ? '' : `<button class="btn ${S.showDone ? 'on' : ''}" data-act="show-done">${S.showDone ? '✓ ' : ''}Показывать выполненные</button>`}
       ${WORK_APP ? '' : `<button class="btn ${S.bg ? 'on' : ''}" data-act="bg-toggle">${S.bg ? '✓ ' : ''}Вид за окном на фоне</button>`}
       <button class="btn" data-act="set-name">Имя для приветствия: ${userName() ? esc(userName()) : 'не задано'}</button>
       ${WORK_APP ? '' : `<button class="btn" data-act="import">Загрузить задачи из файла</button>
@@ -4225,23 +4238,68 @@ async function autoGenerate() {
 
 const projectTasks = id => S.tasks.filter(t => t.project_id === id).sort(byPos);
 
-// Проект внутри раздела: заголовок с прогрессом и ближайшим сроком, под ним невыполненные шаги.
+// Проект (блок) внутри раздела: заголовок с прогрессом и ближайшим сроком, под ним невыполненные шаги,
+// внизу — выполненные, бледные, с датой (видны всегда, её решение 26.11.2026). 🗑 — удалить блок (delBlock).
 function projectBlock(p, inSection) {
   const steps = projectTasks(p.id);
-  const done = steps.filter(t => t.done_on).length;
+  const doneSteps = steps.filter(t => t.done_on).sort((a, b) => (a.done_on < b.done_on ? -1 : a.done_on > b.done_on ? 1 : 0));
+  const done = doneSteps.length;
   const left = steps.filter(t => !t.done_on && t.due_date).map(t => t.due_date).sort()[0];
   const days = left ? daysBetween(today(), left) : null;
   const pct = steps.length ? Math.round(done / steps.length * 100) : 0;
   const open = inSection.filter(t => t.project_id === p.id);
   return `<div class="project">
     <div class="p-head">
-      <b>${esc(p.title)}</b>${S.templates.some(x => x.id === p.template_id) ? `<button class="icon small" data-act="guide" data-id="${p.id}" aria-label="Инструкция">📖</button>` : ''}
+      <b>${esc(p.title)}</b>${S.templates.some(x => x.id === p.template_id) ? `<button class="icon small" data-act="guide" data-id="${p.id}" aria-label="Инструкция">📖</button>` : ''}<button class="icon small" data-act="p-del" data-id="${p.id}" aria-label="Удалить блок">🗑</button>
       <span class="p-meta">${done} из ${steps.length}${left ? ` · ближайший срок ${dateLabel(left)}${days < 0 ? ' <span class="late">просрочено</span>' : days <= 2 ? ` <span class="warn">через ${days} дн.</span>` : ''}` : ''}</span>
     </div>
     <div class="bar"><i style="width:${pct}%"></i></div>
     ${open.map(t => taskRow(t, { date: true, noSection: true, drag: true })).join('')}
-    ${!open.length ? `<button class="link" data-act="p-archive" data-id="${p.id}">${steps.length && done === steps.length ? 'Всё готово — убрать в архив' : 'Убрать в архив'}</button>` : ''}
+    ${doneSteps.map(t => taskRow(t, { done: true, noSection: true, note: 'сделано ' + dateLabel(t.done_on), noteCls: 'done-on' })).join('')}
+    ${steps.length && done === steps.length ? `<button class="link" data-act="p-archive" data-id="${p.id}">Всё готово — убрать в архив</button>` : ''}
   </div>`;
+}
+
+// 🗑 у блока: невыполненные шаги удаляются насовсем, выполненные остаются, блок — в архив
+// (и пустой тоже: иначе шаблон создал бы его за этот период заново). Её решение 26.11.2026.
+async function delBlock(id) {
+  const p = S.projects.find(x => x.id === id);
+  if (!p) return;
+  const steps = projectTasks(id);
+  const open = steps.filter(t => !t.done_on);
+  const done = steps.length - open.length;
+  const msg = `Удалить блок «${p.title}»?\n`
+    + (open.length ? `Невыполненные задачи (${open.length}) удалятся насовсем. ` : '')
+    + (done ? `Выполненные (${done}) останутся — блок уйдёт в архив.` : 'Блок уйдёт в архив пустым — шаблон не создаст его за этот период заново.');
+  if (!confirm(msg)) return;
+  if (open.length) await call(sb.from('tasks').delete().in('id', open.map(t => t.id)));
+  await call(sb.from('projects').update({ archived: true }).eq('id', id));
+  await load();
+  toast(`Блок «${p.title}» — в архиве`);
+}
+
+// Архив блоков — внизу окна шаблонов, по годам периода (её правка 26.11.2026): год → блоки → шаги.
+function archiveHTML() {
+  const arch = (S.allProjects || []).filter(p => p.archived);
+  if (!arch.length) return '';
+  const yearOf = p => (p.period || p.created_at || '').slice(0, 4);
+  const years = [...new Set(arch.map(yearOf))].sort().reverse();
+  const key = p => (p.period || '') + ' ' + (p.created_at || '');
+  const block = p => {
+    const steps = projectTasks(p.id);
+    const done = steps.filter(t => t.done_on).sort((a, b) => (a.done_on < b.done_on ? -1 : 1));
+    const last = done.length ? done[done.length - 1].done_on : null;
+    const tpl = S.templates.find(x => x.id === p.template_id);
+    return `<details class="arch-blk"><summary><b>${esc(p.title)}</b>${tpl ? `<span class="tag">${esc(tpl.title)}</span>` : ''}
+        <span class="cnt">сделано ${done.length} из ${steps.length}${last ? ' · последний шаг ' + dateLabel(last) : ''}</span></summary>
+      ${steps.map(t => `<div class="arch-step ${t.done_on ? '' : 'open'}"><i>${t.done_on ? '✓' : ''}</i><span>${esc(t.title)}</span><span class="d">${t.done_on ? dateLabel(t.done_on) : ''}</span></div>`).join('')}
+      <button class="btn" data-act="p-unarch" data-id="${p.id}">Вернуть из архива</button>
+    </details>`;
+  };
+  return `<h2>🗄 Архив</h2>` + years.map((y, i) => {
+    const list = arch.filter(p => yearOf(p) === y).sort((a, b) => (key(a) < key(b) ? 1 : -1));
+    return `<details class="arch-year" ${i === 0 ? 'open' : ''}><summary><b>${esc(y || 'Без года')}</b> <span class="cnt">· блоков: ${list.length}</span></summary>${list.map(block).join('')}</details>`;
+  }).join('');
 }
 
 // Список шаблонов
@@ -4259,6 +4317,7 @@ function openTemplates() {
       <button class="btn" data-act="tpl-example" data-v="report">Квартальная отчётность</button>
       <button class="btn" data-act="tpl-example" data-v="monthly">Ежемесячные дела</button>
     </div>
+    ${archiveHTML()}
     <div class="actions"><span></span><button class="btn" data-act="close">Закрыть</button></div>
   </div></div>`;
 }
@@ -4610,7 +4669,13 @@ async function saveTemplate(silent = false) {
     const p = periodFor(tpl);
     const fits = tpl.period !== 'month' || !tpl.months || !tpl.months.length || tpl.months.includes(p.month);
     if (fits && confirm(`Создать задачи сейчас — за ${p.label}?\nДальше шаблон будет создавать их сам, когда закончится следующий период.`)) await createProject(tpl, p);
-    else await call(sb.from('templates').update({ last_period: p.key }).eq('id', tpl.id));
+    else {
+      // «нет» — не закрывать окно: шаблон уже сохранён, его можно доработать (её пункт 26.11.2026)
+      await call(sb.from('templates').update({ last_period: p.key }).eq('id', tpl.id));
+      await load();
+      const saved = S.templates.find(x => x.id === tpl.id);
+      if (saved) { openTemplate(saved); toast('Шаблон сохранён, задачи не созданы'); return; }
+    }
   }
   S.tpl = null;
   closeModal();
@@ -4835,6 +4900,8 @@ document.addEventListener('click', async ev => {
         break;
       }
       case 'p-archive': await call(sb.from('projects').update({ archived: true }).eq('id', id)); await load(); break;
+      case 'p-del': await delBlock(id); break;
+      case 'p-unarch': await call(sb.from('projects').update({ archived: false }).eq('id', id)); await load(); openTemplates(); break;
       case 'pick-start': S.pick = new Set(); render(); break;
       case 'pick-end': S.pick = null; render(); break;
       case 'pick': S.pick.has(id) ? S.pick.delete(id) : S.pick.add(id); render(); break;

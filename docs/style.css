@@ -330,6 +330,19 @@ body.work .pill.mode { border-color: var(--accent); }
 .bar { height: 6px; background: var(--track); border-radius: 3px; margin: 8px 0 12px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--good); border-radius: 3px; }
 .project .link { margin-bottom: 8px; }
+.project .task.done { opacity: .6; }
+.p-head > b { margin-right: auto; } /* 📖 и 🗑 — справа, рядом со сроком */
+/* архив блоков по годам — внизу окна шаблонов */
+.arch-year { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }
+.arch-year > summary, .arch-blk > summary { cursor: pointer; }
+.arch-year .cnt { color: var(--muted); font-size: 13px; }
+.arch-blk { border-top: 1px solid var(--border); padding: 8px 0; margin-top: 8px; }
+.arch-blk > summary .cnt { display: block; margin-left: 18px; }
+.arch-blk .tag { display: inline-block; background: var(--track); color: var(--muted); border-radius: 6px; padding: 0 6px; font-size: 12px; margin-left: 6px; }
+.arch-step { display: flex; gap: 8px; align-items: baseline; padding: 3px 0 3px 18px; font-size: 14px; color: var(--muted); }
+.arch-step i { font-style: normal; color: var(--good); width: 14px; flex: none; }
+.arch-step .d { margin-left: auto; font-size: 13px; white-space: nowrap; }
+.arch-blk .btn { margin: 8px 0 0 18px; }
 
 /* Справка */
 .help-item { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.45; }

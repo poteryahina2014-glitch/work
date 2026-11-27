@@ -344,9 +344,63 @@ async function workTest() {
   no(memos().length === 0 && loose().length === 0, 'памятки или «По мере» видны');
   return { name: 'Рабочее приложение: личного не видно', ok: !bad.length, info: bad.join('; ') || 'режим, шапка, «Сегодня», разделы, настройки, ключи' };
 }
+// 9) Новый шаблон: «Отмена» на «Создать задачи сейчас?» — шаблон сохранён, окно не закрылось, задач нет (её пункт 26.11.2026).
+async function tplNoTest() {
+  for (let i = 0; i < 50 && !S.loaded; i++) await new Promise(r => setTimeout(r, 100));
+  const bad = [], no = (cond, what) => { if (!cond) bad.push(what); }, ask = window.confirm, nP = S.projects.length;
+  window.confirm = () => false;
+  try {
+    openTemplate(EXAMPLES.report); document.getElementById('t-title').value = 'Проба шаблона';
+    await saveTemplate();
+    const t = S.templates.find(x => x.title === 'Проба шаблона');
+    no(t, 'шаблон не сохранился'); no($modal.dataset.kind === 'template', 'окно шаблона закрылось');
+    no(S.tpl && t && S.tpl.id === t.id, 'в окне не этот шаблон'); no(S.projects.length === nP, 'задачи создались');
+    no(document.getElementById('t-title') && document.getElementById('t-title').value === 'Проба шаблона', 'название пропало');
+    closeModal();
+    if (t) { await call(sb.from('templates').delete().eq('id', t.id)); await load(); }
+  } finally { window.confirm = ask; S.tpl = null; }
+  return { name: 'Шаблон: «Отмена» не закрывает окно', ok: !bad.length, info: bad.join('; ') || 'сохранён, окно открыто, задач нет' };
+}
+// 10) Блоки шаблонов (её пункты 4–5, 27.11.2026): выполненные видны внизу, последний шаг — блок в архив с «Отменить»,
+// 🗑 — невыполненные удаляются, выполненные остаются, блок в архив; архив по годам в окне шаблонов.
+async function blockTest() {
+  for (let i = 0; i < 50 && !S.loaded; i++) await new Promise(r => setTimeout(r, 100));
+  const bad = [], no = (cond, what) => { if (!cond) bad.push(what); }, ask = window.confirm, wait = ms => new Promise(r => setTimeout(r, ms));
+  const tpl = S.templates.find(x => x.id === 'tp1'), per = lastPeriod('quarter'), lp = tpl.last_period;
+  let pid = null;
+  try {
+    no(S.showDone, 'выполненные не включены'); openSettings(); no(!$modal.innerHTML.includes('show-done'), 'в настройках «Показывать выполненные»'); closeModal();
+    await createProject(tpl, per); await load();
+    const p = S.projects.find(x => x.template_id === 'tp1' && x.period === per.key); pid = p && p.id;
+    no(p, 'блок не создался'); if (!p) throw 'нет блока';
+    const [a, b] = projectTasks(pid);
+    let h = renderSections(); no(h.includes(`data-act="p-del" data-id="${pid}"`), 'нет 🗑 у блока');
+    await complete(a);
+    h = renderSections(); const blk = h.slice(h.indexOf(p.title));
+    no(/class="task[^"]*done[\s\S]*?сделано /.test(blk), 'выполненный шаг не виден в блоке');
+    no(blk.indexOf('Пакет МСФЗ') < blk.indexOf('Закрыть ОСВ'), 'выполненный не внизу');
+    no(S.projects.some(x => x.id === pid), 'блок ушёл в архив раньше времени');
+    await complete(byId(b.id));
+    no(!S.projects.some(x => x.id === pid), 'блок не ушёл в архив сам');
+    no(/в архиве/.test(document.getElementById('toast').textContent), 'нет сообщения про архив: ' + document.getElementById('toast').textContent);
+    document.querySelector('#toast [data-act="toast-undo"]').click(); await wait(400);
+    no(S.projects.some(x => x.id === pid), '«Отменить» не вернул блок'); no(!byId(b.id).done_on, '«Отменить» не снял отметку');
+    window.confirm = () => true;
+    await delBlock(pid);
+    no(!S.projects.some(x => x.id === pid), '🗑: блок не в архиве'); no(!byId(b.id), '🗑: невыполненный не удалён'); no(byId(a.id) && byId(a.id).done_on, '🗑: выполненный пропал');
+    openTemplates(); const m = $modal.innerHTML; closeModal();
+    no(m.includes('🗄 Архив') && m.includes(`<b>${per.key.slice(0, 4)}</b>`), 'в шаблонах нет архива по годам');
+    no(m.includes(esc(p.title)) && m.includes('Вернуть из архива') && m.includes('class="tag">Квартальная отчётность'), 'в архиве нет блока, кнопки или шаблона');
+  } finally {
+    window.confirm = ask;
+    if (pid) { await call(sb.from('tasks').delete().eq('project_id', pid)); await call(sb.from('projects').delete().eq('id', pid)); }
+    await call(sb.from('templates').update({ last_period: lp }).eq('id', 'tp1')); await load();
+  }
+  return { name: 'Блоки: выполненные, 🗑, архив', ok: !bad.length, info: bad.join('; ') || 'видны внизу, сам в архив + «Отменить», 🗑, архив по годам' };
+}
 if (location.search.includes('test')) addEventListener('load', async () => {
   const res = [];
-  for (const t of [workTest, bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
+  for (const t of [workTest, tplNoTest, blockTest,bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
   window.TEST_RESULT = res;
   console.log(res.map(r => (r.ok ? '✓ ' : '✗ ') + r.name + ' — ' + r.info).join('\n'));
   const d = document.createElement('pre');
