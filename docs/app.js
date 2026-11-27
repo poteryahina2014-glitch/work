@@ -4250,7 +4250,7 @@ function projectBlock(p, inSection) {
   const open = inSection.filter(t => t.project_id === p.id);
   return `<div class="project">
     <div class="p-head">
-      <b>${esc(p.title)}</b>${S.templates.some(x => x.id === p.template_id) ? `<button class="icon small" data-act="guide" data-id="${p.id}" aria-label="Инструкция">📖</button>` : ''}<button class="icon small" data-act="p-del" data-id="${p.id}" aria-label="Удалить блок">🗑</button>
+      <b>${esc(p.title)}</b><button class="icon small" data-act="p-sync" data-id="${p.id}" aria-label="${S.templates.some(x => x.id === p.template_id) ? 'Обновить шаблон по этому блоку' : 'Сделать шаблон из блока'}">⟳</button>${S.templates.some(x => x.id === p.template_id) ? `<button class="icon small" data-act="guide" data-id="${p.id}" aria-label="Инструкция">📖</button>` : ''}<button class="icon small" data-act="p-del" data-id="${p.id}" aria-label="Удалить блок">🗑</button>
       <span class="p-meta">${done} из ${steps.length}${left ? ` · ближайший срок ${dateLabel(left)}${days < 0 ? ' <span class="late">просрочено</span>' : days <= 2 ? ` <span class="warn">через ${days} дн.</span>` : ''}` : ''}</span>
     </div>
     <div class="bar"><i style="width:${pct}%"></i></div>
@@ -4276,6 +4276,167 @@ async function delBlock(id) {
   await call(sb.from('projects').update({ archived: true }).eq('id', id));
   await load();
   toast(`Блок «${p.title}» — в архиве`);
+}
+
+// ---------- ⟳ обновить шаблон по блоку (её идея 27.11.2026, эскиз «Обновить шаблон по блоку.html») ----------
+// Поправила задачи в блоке — перенести правки в шаблон: окно отличий с галочками. Часы шаблона не трогаем (её решение).
+// Шаги сопоставляются по названию; удалённые из блока шаги по умолчанию не отмечены (могли убрать только в этом периоде).
+const periodKind = key => (/Q/.test(key || '') ? 'quarter' : /^\d{4}$/.test(key || '') ? 'year' : 'month');
+function periodEnd(key) {
+  if (/^\d{4}-Q[1-4]$/.test(key)) return iso(new Date(+key.slice(0, 4), +key[6] * 3, 0));
+  if (/^\d{4}-\d{2}$/.test(key)) return iso(new Date(+key.slice(0, 4), +key.slice(5, 7), 0));
+  if (/^\d{4}$/.test(key)) return key + '-12-31';
+  return null;
+}
+// Сроки задачи → числа шага (месяц после конца периода, «с», «до»). ok = false, если срок раньше конца периода — так шаблон не умеет.
+function stepDays(t, end) {
+  const e = parse(end);
+  const off = d => { const x = parse(d); return x.getFullYear() * 12 + x.getMonth() - e.getFullYear() * 12 - e.getMonth(); };
+  const m = t.due_date ? off(t.due_date) : t.start_date ? off(t.start_date) : null;
+  return {
+    ok: m === null || m >= 1, month: m && m >= 1 ? m : 1,
+    due_day: t.due_date ? parse(t.due_date).getDate() : null,
+    start_day: t.start_date && (!t.due_date || off(t.start_date) === m) ? parse(t.start_date).getDate() : null,
+  };
+}
+const subsText = t => subsOf(t).map(s => (s.t || '').trim()).filter(Boolean);
+const daysText = s => (!s.due_day && !s.start_day ? 'без срока'
+  : `${s.start_day ? 'с ' + s.start_day + ' ' : ''}${s.due_day ? 'по ' + s.due_day + ' ' : ''}число${(s.month || 1) > 1 ? ` (${s.month}-й мес.)` : ''}`);
+
+// Отличия блока p от шаблона tpl: список изменений { kind, on, … }.
+function blockDiff(p, tpl) {
+  const end = periodEnd(p.period);
+  const T = tpl.steps || [], B = projectTasks(p.id);
+  const used = new Set(), match = new Map(); // id задачи → номер шага (с 0)
+  B.forEach(t => {
+    const i = T.findIndex((s, k) => !used.has(k) && (s.title || '').trim() === t.title.trim());
+    if (i >= 0) { used.add(i); match.set(t.id, i); }
+  });
+  const ch = [];
+  const titles = list => list.map(x => x.title.trim()).sort().join('\n');
+  for (const t of B) {
+    if (!match.has(t.id)) { ch.push({ kind: 'add', t, on: true }); continue; }
+    const i = match.get(t.id), s = T[i];
+    if (end) {
+      const due = s.due_day ? dayAfter(end, s.month || 1, s.due_day) : null;
+      const start = s.start_day ? dayAfter(end, s.month || 1, s.start_day) : null;
+      if ((t.due_date || null) !== due || (t.start_date || null) !== start) {
+        const d = stepDays(t, end);
+        if (d.ok) ch.push({ kind: 'date', i, d, on: true });
+      }
+    }
+    const a = subsText(t), b = s.subs || [];
+    a.filter(x => !b.includes(x)).forEach(x => ch.push({ kind: 'sub+', i, x, on: true }));
+    b.filter(x => !a.includes(x)).forEach(x => ch.push({ kind: 'sub-', i, x, on: false }));
+    const aft = (t.after_ids || []).map(id => B.find(x => x.id === id)).filter(Boolean);
+    const sAft = (s.after || []).map(n => T[n - 1]).filter(Boolean);
+    if (titles(aft) !== titles(sAft)) ch.push({ kind: 'after', i, tasks: aft, on: true });
+  }
+  T.forEach((s, k) => { if (!used.has(k)) ch.push({ kind: 'del', i: k, on: false }); });
+  const seq = B.filter(t => match.has(t.id)).map(t => match.get(t.id));
+  if (seq.some((n, k) => k && n < seq[k - 1])) ch.push({ kind: 'order', on: true });
+  return { ch, T, B, match, end };
+}
+
+// Новые шаги шаблона из отмеченных изменений. «После шагов» пересчитываются по новым номерам.
+function applyDiff(D) {
+  const { ch, T, B, match, end } = D;
+  const on = k => ch.filter(c => c.on && c.kind === k);
+  const S2 = T.map(s => ({ ...s, subs: [...(s.subs || [])] }));
+  const refs = new Map(S2.map((s, k) => [s, (T[k].after || []).map(n => S2[n - 1]).filter(Boolean)]));
+  for (const c of on('date')) Object.assign(S2[c.i], { month: c.d.month, due_day: c.d.due_day, start_day: c.d.start_day });
+  for (const c of on('sub+')) S2[c.i].subs.push(c.x);
+  for (const c of on('sub-')) S2[c.i].subs = S2[c.i].subs.filter(x => x !== c.x);
+  const stepOfTask = new Map(B.filter(t => match.has(t.id)).map(t => [t.id, S2[match.get(t.id)]]));
+  for (const c of on('add')) {
+    const d = end ? stepDays(c.t, end) : { ok: false };
+    c.ns = { title: c.t.title.trim(), month: d.ok ? d.month : 1, due_day: d.ok ? d.due_day : null, start_day: d.ok ? d.start_day : null,
+      subs: subsText(c.t), hours: +c.t.estimate || null };
+    stepOfTask.set(c.t.id, c.ns);
+  }
+  for (const c of on('add')) refs.set(c.ns, (c.t.after_ids || []).map(id => stepOfTask.get(id)).filter(Boolean));
+  for (const c of on('after')) refs.set(S2[c.i], c.tasks.map(x => stepOfTask.get(x.id)).filter(Boolean));
+  const gone = new Set(on('del').map(c => S2[c.i]));
+  let list;
+  if (on('order').length) {
+    // порядок — как в блоке; шаги шаблона, которых нет в блоке, но их оставили, — после своего прежнего соседа
+    list = B.map(t => stepOfTask.get(t.id)).filter(Boolean);
+    S2.forEach((s, k) => {
+      if (list.includes(s) || gone.has(s)) return;
+      const prev = S2.slice(0, k).reverse().find(x => list.includes(x));
+      list.splice(prev ? list.indexOf(prev) + 1 : 0, 0, s);
+    });
+  } else {
+    // порядок шаблона; новые шаги — после того шага, за которым они стоят в блоке
+    list = S2.filter(s => !gone.has(s));
+    for (const c of on('add')) {
+      const prev = B.slice(0, B.indexOf(c.t)).reverse().map(x => stepOfTask.get(x.id)).find(x => x && list.includes(x));
+      list.splice(prev ? list.indexOf(prev) + 1 : 0, 0, c.ns);
+    }
+  }
+  return list.map(s => ({ ...s, after: (refs.get(s) || []).map(x => list.indexOf(x) + 1).filter(n => n > 0) }));
+}
+
+function syncLine(c, D) {
+  const s = c.i !== undefined ? D.T[c.i] : null;
+  const k = (cls, txt) => `<span class="k ${cls}">${txt}</span>`;
+  switch (c.kind) {
+    case 'date': return `${k('ed', 'срок')}<b>${esc(s.title)}</b>: <s>${daysText(s)}</s> → ${daysText(c.d)}`;
+    case 'sub+': return `${k('add', '+ подзадача')}<b>${esc(s.title)}</b>: «${esc(c.x)}»`;
+    case 'sub-': return `${k('del', '− подзадача')}<b>${esc(s.title)}</b>: «${esc(c.x)}» — в блоке её нет`;
+    case 'after': return `${k('ed', 'делать после')}<b>${esc(s.title)}</b>: ${c.tasks.length ? 'после ' + c.tasks.map(x => '«' + esc(x.title) + '»').join(', ') : 'ни после чего'}`;
+    case 'add': {
+      const d = D.end ? stepDays(c.t, D.end) : { ok: false };
+      const n = subsText(c.t).length;
+      return `${k('add', '+ шаг')}<b>${esc(c.t.title)}</b><small>${d.ok ? daysText(d) : 'без срока'}${n ? ' · подзадачи: ' + n : ''}</small>`;
+    }
+    case 'del': return `${k('del', '− шаг')}<b>${esc(s.title)}</b> — в блоке его нет<small class="warn">Удалится из шаблона${s.howto ? ' вместе с инструкцией 📖' : ''}.</small>`;
+    case 'order': return `${k('ed', 'порядок')}Шаги — в том порядке, как в блоке<small>${D.B.map((t, n) => (n + 1) + '. ' + esc(t.title)).join(' · ')}</small>`;
+  }
+  return '';
+}
+
+function openTplSync(pid) {
+  const p = S.projects.find(x => x.id === pid);
+  if (!p) return;
+  const tpl = S.templates.find(x => x.id === p.template_id);
+  if (!tpl) return tplFromBlock(p);
+  const D = blockDiff(p, tpl);
+  if (!D.ch.length) return toast('Блок совпадает с шаблоном');
+  S.sync = { pid, tpl, D };
+  $modal.dataset.kind = 'tpl-sync';
+  $modal.innerHTML = `<div class="overlay" data-act="close-bg"><div class="sheet fixed tpl-sync">
+    <h3>Обновить шаблон «${esc(tpl.title)}»</h3>
+    <div class="hint">Отличия блока «${esc(p.title.split(' — ').slice(1).join(' — ') || p.title)}» от шаблона. Сними галочку с того, что переносить не надо.</div>
+    ${D.ch.map((c, n) => `<label class="chg"><input type="checkbox" data-act="ts-tog" data-v="${n}" ${c.on ? 'checked' : ''}><div>${syncLine(c, D)}</div></label>`).join('')}
+    <div class="actions"><span></span><div class="row"><button class="btn" data-act="close">Отмена</button><button class="btn main" data-act="ts-save" id="ts-save"></button></div></div>
+  </div></div>`;
+  syncCount();
+}
+function syncCount() {
+  const n = S.sync.D.ch.filter(c => c.on).length, b = document.getElementById('ts-save');
+  b.textContent = `Обновить шаблон (${n})`; b.disabled = !n;
+}
+async function saveTplSync() {
+  const { tpl, D } = S.sync;
+  await call(sb.from('templates').update({ steps: applyDiff(D) }).eq('id', tpl.id));
+  S.sync = null;
+  closeModal();
+  await load();
+  toast('Шаблон обновлён — подействует со следующего периода');
+}
+
+// Блок без шаблона (шаблон удалён) — окно нового шаблона, заполненное шагами блока; после сохранения блок привязывается к нему.
+function tplFromBlock(p) {
+  const B = projectTasks(p.id), end = periodEnd(p.period);
+  const steps = B.map(t => {
+    const d = end ? stepDays(t, end) : { ok: false };
+    return { title: t.title.trim(), month: d.ok ? d.month : 1, due_day: d.ok ? d.due_day : null, start_day: d.ok ? d.start_day : null,
+      subs: subsText(t), hours: +t.estimate || null,
+      after: (t.after_ids || []).map(id => B.findIndex(x => x.id === id) + 1).filter(n => n > 0) };
+  });
+  openTemplate({ title: p.title.split(' — ')[0], period: periodKind(p.period), months: [], lead_days: 3, section_id: p.section_id, steps,
+    fromBlock: { pid: p.id, pkey: p.period || null } });
 }
 
 // Архив блоков — внизу окна шаблонов, по годам периода (её правка 26.11.2026): год → блоки → шаги.
@@ -4654,7 +4815,12 @@ async function saveTemplate(silent = false) {
   if (t.id) [tpl] = await call(sb.from('templates').update(row).eq('id', t.id).select());
   else [tpl] = await call(sb.from('templates').insert(row).select());
   if (silent) return tpl;
-  if (!t.id && t.from) {
+  if (!t.id && t.fromBlock) {
+    // шаблон из блока: блок привязывается к нему, за период блока шаблон задачи заново не создаёт
+    await call(sb.from('projects').update({ template_id: tpl.id }).eq('id', t.fromBlock.pid));
+    if (t.fromBlock.pkey) await call(sb.from('templates').update({ last_period: t.fromBlock.pkey }).eq('id', tpl.id));
+    toast('Шаблон готов, блок привязан к нему');
+  } else if (!t.id && t.from) {
     // шаблон из задачи: сама задача становится проектом за выбранный период, следующие шаблон создаст сам
     const p = periodChoices(tpl.period).find(x => x.key === t.from.pkey) || lastPeriod(tpl.period);
     const [pr] = await call(sb.from('projects').insert({ template_id: tpl.id, period: p.key, title: `${tpl.title} — ${p.label}`, section_id: tpl.section_id }).select());
@@ -4901,6 +5067,9 @@ document.addEventListener('click', async ev => {
       }
       case 'p-archive': await call(sb.from('projects').update({ archived: true }).eq('id', id)); await load(); break;
       case 'p-del': await delBlock(id); break;
+      case 'p-sync': openTplSync(id); break;
+      case 'ts-tog': S.sync.D.ch[+v].on = el.checked; syncCount(); break;
+      case 'ts-save': await saveTplSync(); break;
       case 'p-unarch': await call(sb.from('projects').update({ archived: false }).eq('id', id)); await load(); openTemplates(); break;
       case 'pick-start': S.pick = new Set(); render(); break;
       case 'pick-end': S.pick = null; render(); break;

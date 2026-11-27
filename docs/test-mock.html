@@ -398,9 +398,53 @@ async function blockTest() {
   }
   return { name: 'Блоки: выполненные, 🗑, архив', ok: !bad.length, info: bad.join('; ') || 'видны внизу, сам в архив + «Отменить», 🗑, архив по годам' };
 }
+// 11) ⟳ Обновить шаблон по блоку (27.11.2026): отличия с галочками, перенос в шаблон, порядок и «после шагов», шаблон из блока.
+async function syncTest() {
+  for (let i = 0; i < 50 && !S.loaded; i++) await new Promise(r => setTimeout(r, 100));
+  const bad = [], no = (cond, what) => { if (!cond) bad.push(what); };
+  const tpl = S.templates.find(x => x.id === 'tp1'), keep = JSON.parse(JSON.stringify(tpl.steps)), lp = tpl.last_period, per = lastPeriod('quarter');
+  let pid = null;
+  try {
+    await createProject(tpl, per); await load();
+    const p = S.projects.find(x => x.template_id === 'tp1' && x.period === per.key); pid = p.id;
+    const kinds = () => blockDiff(p, S.templates.find(x => x.id === 'tp1')).ch.map(c => c.kind).sort().join(',');
+    no(kinds() === '', 'новый блок не совпадает с шаблоном: ' + kinds());
+    const [a, b] = projectTasks(pid);
+    await call(sb.from('tasks').update({ due_date: addDays(b.due_date, 3), position: 0 }).eq('id', b.id));
+    await call(sb.from('tasks').update({ position: 2, checklist: [{ t: 'Проверить проводки', d: false }, { t: 'Сверить с ОСВ', d: false }] }).eq('id', a.id));
+    await call(sb.from('tasks').insert({ title: 'Проверить резервы', project_id: pid, section_id: 'w1', space: 'work', position: 1, due_date: a.due_date }));
+    await load();
+    no(kinds() === 'add,date,order,sub+', 'не те отличия: ' + kinds());
+    openTplSync(pid);
+    no($modal.dataset.kind === 'tpl-sync' && $modal.querySelectorAll('.chg input').length === 4, 'нет окна с 4 галочками');
+    no(/Обновить шаблон \(4\)/.test($modal.innerHTML), 'кнопка без числа');
+    await saveTplSync();
+    const st = S.templates.find(x => x.id === 'tp1').steps;
+    no(st.map(s => s.title).join('|') === 'Пакет МСФЗ|Проверить резервы|Закрыть ОСВ', 'порядок: ' + st.map(s => s.title).join('|'));
+    no(st[0].due_day === 18 && st[0].hours === 6 && st[0].howto, 'срок, часы или инструкция шага: ' + JSON.stringify(st[0]));
+    no(JSON.stringify(st[0].after) === '[3]', '«после шагов» не пересчитаны: ' + JSON.stringify(st[0].after));
+    no(st[2].subs.includes('Сверить с ОСВ'), 'подзадача не добавилась');
+    no(st[1].due_day === 5 && st[1].month === 1, 'новый шаг без срока: ' + JSON.stringify(st[1]));
+    no(kinds() === '', 'после обновления отличия остались: ' + kinds());
+    // шаг убран из блока — по умолчанию не отмечен, шаблон его сохраняет
+    await call(sb.from('tasks').delete().eq('title', 'Проверить резервы').eq('project_id', pid)); await load();
+    const D = blockDiff(p, S.templates.find(x => x.id === 'tp1'));
+    no(D.ch.length === 1 && D.ch[0].kind === 'del' && !D.ch[0].on && applyDiff(D).length === 3, 'убранный шаг: ' + JSON.stringify(D.ch.map(c => [c.kind, c.on])));
+    // шаблон удалён — ⟳ открывает новый шаблон из блока
+    await call(sb.from('projects').update({ template_id: null }).eq('id', pid)); await load();
+    openTplSync(pid);
+    no($modal.dataset.kind === 'template' && S.tpl.fromBlock && S.tpl.steps.length === 2 && S.tpl.period === 'quarter', 'нет шаблона из блока');
+    closeModal(); S.tpl = null;
+  } finally {
+    await call(sb.from('templates').update({ steps: keep, last_period: lp }).eq('id', 'tp1'));
+    if (pid) { await call(sb.from('tasks').delete().eq('project_id', pid)); await call(sb.from('projects').delete().eq('id', pid)); }
+    await load();
+  }
+  return { name: '⟳ Обновить шаблон по блоку', ok: !bad.length, info: bad.join('; ') || 'отличия, галочки, порядок, «после», убранный шаг, шаблон из блока' };
+}
 if (location.search.includes('test')) addEventListener('load', async () => {
   const res = [];
-  for (const t of [workTest, tplNoTest, blockTest,bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
+  for (const t of [workTest, tplNoTest, blockTest, syncTest,bulkFieldsTest, monthDayTest, looseTest, memoTest, limitTest, helpTest, bigTest, errlogTest]) { try { res.push(await t()); } catch (err) { res.push({ name: t.name, ok: false, info: String(err) }); } }
   window.TEST_RESULT = res;
   console.log(res.map(r => (r.ok ? '✓ ' : '✗ ') + r.name + ' — ' + r.info).join('\n'));
   const d = document.createElement('pre');
